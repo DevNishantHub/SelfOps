@@ -1,10 +1,12 @@
 import { createRoot } from "react-dom/client";
 import { useState, useEffect, useCallback } from "react";
-import HomePage from "./other/HomePage.jsx";
-import Login from "./other/Login.jsx";
-import Dashboard from "./other/Dashboard.jsx";
-import "./other/workspace.css";
-import { clearSession, restoreSession, saveSession } from "./other/session.js";
+import HomePage from "./pages/home/HomePage.jsx";
+import Login from "./features/auth/Login.jsx";
+import Dashboard from "./features/habtrack/Dashboard.jsx";
+import TaskForm from "./features/habtrack/tasks/TaskForm.jsx";
+import "./shared/workspace.css";
+
+import { clearSession, restoreSession, saveSession } from "./features/auth/session.js";
 
 function Workspace() {
   const [session, setSession] = useState(restoreSession);
@@ -17,14 +19,31 @@ function Workspace() {
     return () => window.removeEventListener("pageshow", onPageShow);
   }, []);
   const [message, setMessage] = useState("");
+  // The current URL path; changes on in-app navigation and browser back/forward.
+  const [path, setPath] = useState(location.pathname);
+  useEffect(() => {
+    const onNavigate = () => setPath(location.pathname);
+    window.addEventListener("popstate", onNavigate);
+    return () => window.removeEventListener("popstate", onNavigate);
+  }, []);
   const logout = useCallback((reason = "") => {
     clearSession();
     setSession(null);
     setMessage(reason);
     window.google?.accounts.id.disableAutoSelect();
   }, []);
+  // Signed out -> /login. Signed in -> any /dashboard page, else /dashboard.
   useEffect(() => {
-    history.replaceState(null, "", session ? "/dashboard" : "/login");
+    const target = !session
+      ? "/login"
+      : /^\/dashboard(\/|$)/.test(path)
+        ? path
+        : "/dashboard";
+    if (target !== location.pathname) history.replaceState(null, "", target);
+    if (target !== path) setPath(target);
+  }, [session, path]);
+  // Sign the user out automatically when the session runs out.
+  useEffect(() => {
     if (!session) return;
     const timer = setTimeout(
       () => logout("Session expired. Please sign in again."),
@@ -32,6 +51,7 @@ function Workspace() {
     );
     return () => clearTimeout(timer);
   }, [session, logout]);
+  const taskPage = path.match(/^\/dashboard\/tasks\/(?:new|(\d+)\/edit)\/?$/);
   return (
     <div className="workspace">
       <header>
@@ -41,7 +61,16 @@ function Workspace() {
         {session && <button onClick={() => logout()}>Sign out</button>}
       </header>
       {session ? (
-        <Dashboard token={session.access_token} logout={logout} />
+        taskPage ? (
+          <TaskForm
+            key={path}
+            token={session.access_token}
+            logout={logout}
+            id={taskPage[1]}
+          />
+        ) : (
+          <Dashboard selectedId={path.match(/^\/dashboard\/tasks\/(\d+)\/?$/)?.[1]} token={session.access_token} logout={logout} />
+        )
       ) : (
         <Login onLogin={login} message={message} />
       )}
@@ -49,7 +78,7 @@ function Workspace() {
   );
 }
 createRoot(document.getElementById("root")).render(
-  /^\/(dashboard|login)\/?$/.test(location.pathname) ? (
+  /^\/(dashboard(\/.*)?|login\/?)$/.test(location.pathname) ? (
     <Workspace />
   ) : (
     <HomePage />

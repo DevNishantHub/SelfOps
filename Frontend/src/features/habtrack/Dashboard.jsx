@@ -1,13 +1,20 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import TaskDetail from "./tasks/TaskDetail.jsx";
+import { useState, useEffect, useRef } from "react";
+import Ball from "../../shared/Ball.jsx";
+import { useApi } from "./api.js";
+import { Field, Group } from "../../shared/forms.jsx";
+import { Link, navigate } from "../../shared/nav.jsx";
 
+// Category colors: the app palette plus a few neutrals (stored as #rrggbb).
+const COLORS = [
+  ["#dc1639", "Red"],
+  ["#000000", "Black"],
+  ["#ee7a8d", "Pink"],
+  ["#777777", "Gray"],
+  ["#1d4ed8", "Blue"],
+  ["#15803d", "Green"],
+];
 const label = (value) => value.replaceAll("_", " ");
-const local = (value) => {
-  if (!value) return "";
-  const d = new Date(value);
-  return new Date(d.getTime() - d.getTimezoneOffset() * 60000)
-    .toISOString()
-    .slice(0, 16);
-};
 function Select({ name, values, value, all }) {
   return (
     <label>
@@ -23,7 +30,7 @@ function Select({ name, values, value, all }) {
     </label>
   );
 }
-export default function Dashboard({ token, logout }) {
+export default function Dashboard({ token, logout, selectedId }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -33,27 +40,7 @@ export default function Dashboard({ token, logout }) {
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
   const [editor, edit] = useState(null);
-  const api = useCallback(
-    async (path, method = "GET", body, signal) => {
-      const res = await fetch("/habtrack/" + path, {
-        method,
-        signal,
-        headers: {
-          Authorization: "Bearer " + token,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(body),
-      });
-      if (res.status === 401) logout("Please sign in again.");
-      if (!res.ok)
-        throw Error(
-          (await res.json().catch(() => ({}))).error ||
-            "Request failed (" + res.status + ").",
-        );
-      if (res.status !== 204) return res.json();
-    },
-    [token, logout],
-  );
+  const api = useApi(token, logout);
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
@@ -89,6 +76,7 @@ export default function Dashboard({ token, logout }) {
     setError("");
     try {
       await api(path, method, body);
+      if (method === "DELETE" && path.startsWith("tasks/") && location.pathname.replace(/\/$/, "") === "/dashboard/" + path) navigate("/dashboard");
       edit(null);
       refresh((v) => v + 1);
     } catch (e) {
@@ -98,23 +86,19 @@ export default function Dashboard({ token, logout }) {
       setBusy(false);
     }
   }
+  // Saves the category form (tasks have their own page, see TaskForm).
   function save(event) {
     event.preventDefault();
-    const { kind, row } = editor;
+    const { row } = editor;
     const body = Object.fromEntries(new FormData(event.currentTarget));
-    if (kind === "tasks") {
-      body.category_id = Number(body.category_id) || null;
-      body.deadline =
-        body.deadline === local(row.deadline)
-          ? (row.deadline ?? null)
-          : body.deadline
-            ? new Date(body.deadline).toISOString()
-            : null;
-    } else body.color = body.color || null;
-    if (row.id)
-      for (const k of Object.keys(body)) if (body[k] === row[k]) delete body[k];
+    body.name = body.name.trim();
+    body.color = body.color || null;
+    if (row.id) {
+      if (body.name === row.name) delete body.name;
+      if (body.color === (row.color ?? null)) delete body.color;
+    }
     change(
-      kind + (row.id ? "/" + row.id : ""),
+      "categories" + (row.id ? "/" + row.id : ""),
       row.id ? "PATCH" : "POST",
       body,
     );
@@ -131,9 +115,16 @@ export default function Dashboard({ token, logout }) {
     setPage(0);
     setQuery(params.toString());
   }
+  // Edit/Delete buttons. Tasks edit on their own page; categories edit inline.
   const actions = (kind, row) => (
     <div className="controls">
-      <button onClick={() => edit({ kind, row })}>Edit</button>
+      {kind === "tasks" ? (
+        <Link className="button" href={"/dashboard/tasks/" + row.id + "/edit"}>
+          Edit
+        </Link>
+      ) : (
+        <button onClick={() => edit({ kind, row })}>Edit</button>
+      )}
       <button
         onClick={() => {
           if (confirm("Delete " + (row.title || row.name) + "?"))
@@ -159,12 +150,13 @@ export default function Dashboard({ token, logout }) {
     </label>
   );
   const row = editor?.row;
+  const total = data?.summary.total ?? 0;
+  const done = data?.summary.by_status.done || 0;
   return (
     <main>
-      <small>Personal workspace</small>
-      <h1>
+      <div className="page-heading"><h1>
         HabTrack<span>.</span>
-      </h1>
+      </h1><Ball /></div>
       {loading && <p role="status">Updating workspace…</p>}
       {error && (
         <p role="alert">
@@ -174,86 +166,47 @@ export default function Dashboard({ token, logout }) {
       )}
       {data && (
         <fieldset disabled={busy || loading}>
-          <div className="metrics">
-            {Object.entries({
-              "All tasks": data.summary.total,
-              Completed: data.summary.by_status.done || 0,
-              Overdue: data.summary.overdue,
-            }).map(([key, value]) => (
-              <div key={key}>
-                {key}
-                <strong>{value}</strong>
-              </div>
-            ))}
-          </div>
           {editor ? (
-            <form key={editor.kind + row.id} onSubmit={save} className="panel">
-              <h2>
-                {row.id ? "Edit" : "New"}{" "}
-                {editor.kind === "tasks" ? "task" : "category"}
-              </h2>
-              {editor.kind === "tasks" ? (
-                <>
-                  <label>
-                    Title
-                    <input
-                      autoFocus
-                      required
-                      name="title"
-                      defaultValue={row.title}
-                    />
-                  </label>
-                  <label>
-                    Description
-                    <textarea
-                      name="description"
-                      defaultValue={row.description}
-                    />
-                  </label>
-                  <Select
-                    name="type"
-                    values={data.options.types}
-                    value={row.type}
-                  />
-                  <Select
-                    name="status"
-                    values={data.options.statuses}
-                    value={row.status}
-                  />
-                  {category(row.category_id)}
-                  <label>
-                    Deadline (required for long term)
-                    <input
-                      type="datetime-local"
-                      name="deadline"
-                      defaultValue={local(row.deadline)}
-                    />
-                  </label>
-                </>
-              ) : (
-                <>
-                  <label>
-                    Name
-                    <input
-                      required
-                      autoFocus
-                      name="name"
-                      defaultValue={row.name}
-                    />
-                  </label>
-                  <label>
-                    Color (optional)
-                    <input
-                      name="color"
-                      pattern="#[0-9a-fA-F]{6}"
-                      placeholder="#DC1639"
-                      defaultValue={row.color}
-                    />
-                  </label>
-                </>
-              )}
-              <div className="controls">
-                <button className="primary">Save</button>
+            <form
+              key={"category" + (row.id || "new")}
+              onSubmit={save}
+              className="panel form"
+            >
+              <h2>{row.id ? "Edit category" : "New category"}</h2>
+              <Field id="name" label="Name">
+                <input
+                  id="name"
+                  name="name"
+                  autoFocus
+                  required
+                  maxLength={50}
+                  placeholder="Health, Study, Work…"
+                  defaultValue={row.name}
+                />
+              </Field>
+              <Group legend="Color" hint="Shown next to the category name.">
+                <div className="choices colors">
+                  {[["", "None"], ...COLORS].map(([value, name]) => (
+                    <label key={value} className="choice swatch-choice">
+                      <input
+                        type="radio"
+                        name="color"
+                        value={value}
+                        defaultChecked={(row.color ?? "").toLowerCase() === value}
+                      />
+                      <span title={name}>
+                        <i
+                          className="swatch"
+                          style={{ background: value || "white" }}
+                        />
+                        <b>{name}</b>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </Group>
+              <div className="form-actions">
+                <button className="primary">Save category</button>
                 <button type="button" onClick={() => edit(null)}>
                   Cancel
                 </button>
@@ -261,17 +214,25 @@ export default function Dashboard({ token, logout }) {
             </form>
           ) : null}
           <div hidden={!!editor}>
-            <div className="columns">
+            <div className={"task-workspace" + (total || selectedId ? " viewer" : "") + (selectedId ? " viewing" : "")}>
+              <aside aria-label="Task list">
               <section className="panel">
+                {total === 0 ? (
+                  <div className="first-task">
+                    <h2>What’s one thing you want to get done?</h2>
+                    <p>Start with something small, like “Read 10 pages.” Once saved, your task will appear here so you can mark it done.</p>
+                    <Link className="button primary" href="/dashboard/tasks/new">Create your first task</Link>
+                  </div>
+                ) : <>
                 <header>
-                  <h2>Tasks</h2>
-                  <button
-                    className="primary"
-                    onClick={() => edit({ kind: "tasks", row: {} })}
-                  >
+                  <h2>Your tasks</h2>
+                  <Link className="button primary" href="/dashboard/tasks/new">
                     New task
-                  </button>
+                  </Link>
                 </header>
+                <p>{done} of {total} completed{data.summary.overdue > 0 && " · " + data.summary.overdue + " overdue"}</p>
+                <details>
+                  <summary>{query ? "Search and filters (active)" : "Search and filter tasks"}</summary>
                 <form
                   onSubmit={filters}
                   onReset={() => {
@@ -283,8 +244,7 @@ export default function Dashboard({ token, logout }) {
                     Search titles
                     <input name="q" type="search" />
                   </label>
-                  <details>
-                    <summary>Filters</summary>
+
                     <Select name="type" values={data.options.types} all />
                     <Select name="status" values={data.options.statuses} all />
                     {category("", true)}
@@ -300,47 +260,26 @@ export default function Dashboard({ token, logout }) {
                       <input type="checkbox" name="overdue" value="true" />{" "}
                       Overdue only
                     </label>
-                  </details>
                   <div className="controls">
                     <button>Apply</button>
                     <button type="reset">Clear</button>
                   </div>
-                </form>
+                </form></details>
                 {!data.tasks.length && (
-                  <p>
-                    {query ? "No matching tasks." : "Create your first task."}
-                  </p>
+                  <div className="empty">
+                    
+                    <p>
+                      {query ? "No matching tasks." : "Create your first task."}
+                    </p>
+                  </div>
                 )}
-                {data.tasks.slice(0, 20).map((t) => (
-                  <article key={t.id}>
-                    <small>
-                      {label(t.type)} · {t.category_name || "Uncategorized"}
-                    </small>
-                    <h3>{t.title}</h3>
-                    {t.description && <p>{t.description}</p>}
-                    {t.deadline && (
-                      <p>
-                        {t.is_overdue ? "Overdue" : "Due"} ·{" "}
-                        {new Date(t.deadline).toLocaleString()}
-                      </p>
-                    )}
-                    <select
-                      aria-label={"Status for " + t.title}
-                      value={t.status}
-                      onChange={(e) =>
-                        change("tasks/" + t.id + "/status", "PATCH", {
-                          status: e.target.value,
-                        })
-                      }
-                    >
-                      {data.options.statuses.map((s) => (
-                        <option key={s} value={s}>
-                          {label(s)}
-                        </option>
-                      ))}
-                    </select>
-                    {actions("tasks", t)}
-                  </article>
+                {data.tasks.slice(0, 20).map((task) => (
+                  <Link key={task.id} href={"/dashboard/tasks/" + task.id}
+                    className="viewer-row" aria-current={String(task.id) === selectedId ? "page" : undefined}>
+                    <strong>{task.title}</strong>
+                    <span>{label(task.status)}</span>
+                    <small>{task.deadline ? (task.is_overdue ? "Overdue · " : "Due · ") + new Date(task.deadline).toLocaleDateString() : "No due date"}</small>
+                  </Link>
                 ))}
                 {(page > 0 || data.tasks.length > 20) && (
                   <div className="controls">
@@ -355,31 +294,40 @@ export default function Dashboard({ token, logout }) {
                     </button>
                   </div>
                 )}
+                </>}
               </section>
-              <section className="panel">
+              <details className="category-tools">
+                <summary>Manage categories</summary>
                 <header>
                   <h2>Categories</h2>
                   <button onClick={() => edit({ kind: "categories", row: {} })}>
-                    Add
+                    New category
                   </button>
                 </header>
                 {!data.categories.length && (
-                  <p>Add a category to organize tasks.</p>
+                  <div className="empty">
+                    
+                    <p>Group related tasks under a name like Work or Study.</p>
+                  </div>
                 )}
                 {data.categories.map((c) => (
                   <article key={c.id}>
-                    <h3
-                      style={{
-                        borderLeft: "4px solid " + (c.color || "black"),
-                        paddingLeft: 10,
-                      }}
-                    >
+                    <h3 className="category-name">
+                      <span
+                        className="swatch"
+                        style={{ background: c.color || "black" }}
+                      />
                       {c.name}
                     </h3>
                     {actions("categories", c)}
                   </article>
                 ))}
-              </section>
+              </details>
+              </aside>
+              {selectedId ? (
+                <TaskDetail key={selectedId} id={selectedId} api={api} version={version}
+                  statuses={data.options.statuses} actions={actions} change={change}/>
+              ) : total > 0 && <section className="viewer-prompt"><h2>Choose a task</h2><p>Open a task to see its details or update its status.</p></section>}
             </div>
           </div>
         </fieldset>
