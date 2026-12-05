@@ -1,1 +1,6 @@
 .env
+/api
+/api.exe
+*.test
+*.out
+coverage.*

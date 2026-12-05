@@ -1,20 +1,50 @@
 # SelfOps
 
-SelfOps is an early-stage project for managing personal finances and recurring tasks in one place. The current implementation includes a React homepage, a protected HabTrack dashboard, and a Go API health check.
+SelfOps is an early-stage project for managing personal finances and recurring tasks in one place. It is a single-owner app: one Google account signs in, and everything else stays closed.
 
-## Planned features
+**What works today:** HabTrack, with tasks (daily, weekly and long term), repeating tasks, categories, status tracking, a dashboard, and a deadline calendar. **Planned:** FinTrack (income, expenses, savings, investments) and a Chat Agent that works with both through conversation.
 
-- **FinTrack** for income, expenses, savings, and investments.
-- **HabTrack** for recurring tasks, categories, status tracking, and a calendar.
-- **Chat Agent** for working with FinTrack and HabTrack through conversation, including creating tasks.
+| Part | Stack |
+| --- | --- |
+| `Frontend/` | React 19, Vite, Tailwind CSS 4 |
+| `Backend/` | Go (standard library plus `pgx`), PostgreSQL 17 |
 
 ## Run locally
 
 Use Node.js 22.12 or newer with npm, Go 1.25 or newer, and Docker Compose for local PostgreSQL.
 
-### Frontend
+### 1. Database and configuration
 
-From the repository root, run the React, Vite, and Tailwind CSS frontend.
+From `Backend`, copy the example settings and start PostgreSQL.
+
+```sh
+cp -n .env.example .env
+docker compose up -d --wait
+```
+
+Fill in the sign-in settings in `Backend/.env` (see [Google sign-in](#google-sign-in)). The password in `.env.example` is for local development only.
+
+### 2. API
+
+```sh
+cd Backend
+go run ./cmd/api
+```
+
+It loads `.env` automatically (existing environment variables win), waits briefly for PostgreSQL, creates or updates the tables, and starts on `127.0.0.1:8080`. Stop it with Ctrl+C: it finishes in-flight requests first.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `DATABASE_URL` | unset | PostgreSQL connection string. Without it `/habtrack/*` answers `503`. |
+| `GOOGLE_CLIENT_ID`, `AUTH_ALLOWED_EMAIL`, `JWT_SECRET` | unset | Sign-in settings. All three are required, otherwise HabTrack stays closed. |
+| `PORT` | `8080` | Port to listen on. |
+| `BIND_ADDR` | `127.0.0.1` | Address to bind. Use `0.0.0.0` inside a container. |
+| `STATIC_DIR` | unset | A built frontend (`Frontend/dist`) to serve from the API, with client-side routes handled. |
+| `TRUST_PROXY` | unset | Set to `1` only behind a reverse proxy you control, so rate limiting uses `X-Forwarded-For`. |
+
+Health checks: `GET /health` returns `{"status":"ok"}` when the API is up; `GET /health/ready` also checks PostgreSQL (`200` or `503`).
+
+### 3. Frontend
 
 ```sh
 cd Frontend
@@ -22,76 +52,110 @@ npm ci
 npm run dev
 ```
 
-Open [localhost:5173](http://localhost:5173/). Run `npm run build` from `Frontend` to produce the production build.
+Open [localhost:5173](http://localhost:5173/). Vite proxies `/auth/` and `/habtrack/` to the API on port 8080, so the browser only talks to one origin.
 
-### Backend
+## Google sign-in
 
-In a separate terminal, start the Go API from the repository root.
+In `Backend/.env`:
 
-```sh
-cd Backend
-go run ./cmd/api
-```
+- `GOOGLE_CLIENT_ID`: an OAuth **Web application** client ID from Google Auth Platform. Add the frontend origin (for example `http://localhost:5173`) as an authorized JavaScript origin.
+- `AUTH_ALLOWED_EMAIL`: the owner's exact email address. Any Google account works, Gmail or Workspace. The account's email must be verified.
+- `JWT_SECRET`: 32 random bytes in standard Base64 (`openssl rand -base64 32`).
 
-The API binds to loopback on port `8080` by default. Set the `PORT` environment variable to override it.
+Restart the API after editing. Health endpoints are public; everything under `/habtrack` needs a token.
 
-`GET /health` returns HTTP `200 OK` and `{"status":"ok"}`.
+**Sessions.** `POST /auth/google` takes `{"credential":"<Google ID token>"}` and returns `{"access_token", "token_type":"Bearer", "expires_in":900}`.
 
-```sh
-curl http://localhost:8080/health
-```
-
-From `Backend`, run `go test ./...` to test the API.
-
-### PostgreSQL
-
-From `Backend` in WSL, copy `.env.example` to `.env` on first setup and start the database.
-
-```sh
-cp -n .env.example .env
-docker compose up -d --wait
-```
-
-Start the API from `Backend` in PowerShell or WSL. It loads `.env` from that directory automatically. Existing environment variables take precedence.
-
-```sh
-go run ./cmd/api
-```
-
-`GET /health/ready` returns HTTP `200 OK` when the backend can connect to PostgreSQL and `503 Service Unavailable` otherwise. `GET /health` continues to check whether the API is running.
+- An access token lasts **15 minutes**; `expires_in` always matches the real lifetime.
+- `POST /auth/refresh` (with the current token) returns a new one. The frontend does this in the background about a minute before expiry, so you are not signed out mid-edit.
+- A sign-in can be refreshed for at most **12 hours**, after which you sign in with Google again.
+- `POST /auth/logout` revokes the whole session on the server. Revocations are kept in memory, so they reset when the API restarts (tokens still expire on their own within 15 minutes).
+- `POST /auth/google` is rate limited to 10 attempts per minute per client.
+- The browser keeps the token in `sessionStorage` (per tab, cleared when the tab closes).
 
 ## HabTrack API
 
-The API creates its tables automatically on start-up (SQL files in `Backend/migrations`, applied once each) when `DATABASE_URL` is set. All routes are under `/habtrack`; bodies and responses are JSON, times are RFC 3339.
+All routes are under `/habtrack`. Bodies and responses are JSON; times are RFC 3339. Errors look like `{"error":"..."}`.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `POST` | `/habtrack/tasks` | Create a task (`title`, `type` required) |
-| `GET` | `/habtrack/tasks` | List tasks; filters `type`, `status`, `category_id`, `uncategorized`, `due_before`, `due_after`, `overdue`, `q`, `limit`, `offset` |
+| `GET` | `/habtrack/tasks` | List tasks (filters below); total matches in the `X-Total-Count` header |
 | `GET` | `/habtrack/tasks/{id}` | Get one task |
-| `PATCH` | `/habtrack/tasks/{id}` | Edit fields; `null` clears `category_id` or `deadline` |
+| `PATCH` | `/habtrack/tasks/{id}` | Edit fields (see "Editing") |
 | `PATCH` | `/habtrack/tasks/{id}/status` | Change status only |
 | `DELETE` | `/habtrack/tasks/{id}` | Delete a task |
 | `POST` `GET` | `/habtrack/categories` | Create / list categories |
-| `GET` `PATCH` `DELETE` | `/habtrack/categories/{id}` | Read / edit / delete a category (its tasks are kept) |
-| `GET` | `/habtrack/summary` | Counts by status and type, plus overdue count |
+| `GET` `PATCH` `DELETE` | `/habtrack/categories/{id}` | Read / edit / delete a category (its tasks are kept, uncategorized) |
+| `GET` | `/habtrack/summary` | Counts by status and type, plus the overdue count |
 | `GET` | `/habtrack/options` | Allowed task types and statuses |
 
-Task `type`: `daily`, `weekly`, `long_term` (needs a `deadline`). Task `status`: `pending` (default), `started`, `stalled`, `partially_done`, `done`. `created_at` is set by the server; `completed_at` is set while a task is `done`.
+**Task fields.** `type` is `daily`, `weekly` or `long_term` (which needs a `deadline`). `status` is `pending` (default), `started`, `stalled`, `partially_done` or `done`. `created_at` is set by the server, and `completed_at` is set exactly while a task is `done`.
+
+**List filters.** `type`, `status`, `category_id`, `uncategorized=true`, `due_after`, `due_before`, `overdue=true`, `q` (title contains the text; `%` and `_` match literally), `limit` (default 50, max 200), `offset`. Ordering is nearest deadline first, no deadline last. Extras: `open_first=true` lists unfinished tasks before done ones, `newest_first=true` reverses the deadline order, `series_id` and `include_history=true` are described below.
+
+**Editing (`PATCH`).** Only fields present in the body change. `null` clears `category_id`, `deadline` and `description`; it is rejected for `title`, `type` and `status`. A new deadline cannot be in the past (sending the task's unchanged, already-past deadline is fine, so overdue tasks stay editable).
+
+### Repeating tasks
+
+A `daily` or `weekly` task with `repeat_timezone` (an IANA name such as `Asia/Kolkata`) repeats at the same local time of day, across daylight-saving changes. It needs a `deadline`, which sets that time (if you omit it when creating, it defaults to the end of the day).
+
+- When a new day (or week) starts, the API marks the old row as history (`superseded_at` is set) and creates **one** new row for the current occurrence. Days missed while nothing was running are skipped, not back-filled.
+- This runs in a background job (once at start-up, then every minute), never inside a `GET`.
+- History rows are hidden from lists and from `/habtrack/summary`. Fetch them with `include_history=true`, or all occurrences of one task with `series_id=<id>` (`series_id` is on every occurrence).
+- Edits to the current occurrence carry forward to later ones. Switching a task to `long_term` stops it repeating. A past occurrence cannot be made to repeat.
+- Deleting the current occurrence stops the series; earlier history rows stay.
 
 ```sh
 curl -H "Authorization: Bearer $ACCESS_TOKEN" -X POST localhost:8080/habtrack/tasks \
-  -d '{"title":"Read 20 pages","type":"daily","deadline":"2026-12-06T21:00:00Z"}'
+  -d "{\"title\":\"Read 20 pages\",\"type\":\"daily\",\"deadline\":\"$(date -u -d '+1 day' +%FT%TZ)\"}"
 ```
 
-PostgreSQL tests are skipped unless `TEST_DATABASE_URL` points at a PostgreSQL database with permission to create schemas. Each test creates and removes its own schema.
+## Database migrations
+
+SQL files in `Backend/migrations` are applied in name order on start-up, each in its own transaction and recorded in `schema_migrations`, with a lock so two API instances starting together do not collide. Migrations are **forward-only**: add a new numbered file instead of editing a released one. Migration `0003` also hides history rows left behind by the old repeat behaviour (nothing is deleted).
+
+## Tests and checks
 
 ```sh
-TEST_DATABASE_URL=postgres://selfops:selfops_local_dev@127.0.0.1:5432/selfops_test?sslmode=disable go test ./...
+# Backend (from Backend)
+go vet ./...
+go test ./...
+
+# PostgreSQL tests are skipped unless TEST_DATABASE_URL is set. Each test creates and drops its own schema.
+TEST_DATABASE_URL='postgres://selfops:selfops_local_dev@127.0.0.1:5432/selfops_test?sslmode=disable' go test ./...
+
+# Frontend (from Frontend): lint, formatting, unit tests, production build
+npm run check
 ```
 
-## Google sign-in
+CI (`.github/workflows/ci.yml`) runs all of this, plus `gofmt`, `golangci-lint`, `govulncheck` and `npm audit`, on every push and pull request. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-HabTrack is single-owner. In Backend/.env set GOOGLE_CLIENT_ID to a Google OAuth Web application client ID and AUTH_ALLOWED_EMAIL to the owner's exact Gmail address. Set JWT_SECRET to 32 random bytes encoded in standard Base64 (generate locally with `openssl rand -base64 32`). Restart the API after editing. Incomplete auth configuration disables access to HabTrack. Health endpoints are public.
+## Production
 
-Register the frontend origin in Google Auth Platform. A Google Identity Services client sends its ID token to `POST /auth/google` as JSON `{"credential":"<Google ID token>"}`. Use the returned access_token in the Authorization header with the Bearer scheme for every HabTrack request. Sign in again after 15 minutes. Open /login in the frontend. Vite proxies /auth/ and /habtrack/ to the API on port 8080. The browser stores the JWT in sessionStorage so same-tab navigation and refresh preserve the original session expiry. Signing out clears the stored session.
+Build one image that serves the API and the built frontend:
+
+```sh
+docker build -t selfops .
+docker run --rm -p 8080:8080 --env-file Backend/.env \
+  -e DATABASE_URL='postgres://USER:PASSWORD@HOST:5432/selfops?sslmode=require' selfops
+```
+
+Run it behind HTTPS (a reverse proxy or your host's TLS), and add that public origin to your Google OAuth client. Set `TRUST_PROXY=1` when a proxy sits in front. The API sends security headers on every response and a Content-Security-Policy for the app page that allows only SelfOps itself and Google sign-in. Without Docker, run `npm run build` in `Frontend` and start the API with `STATIC_DIR=../Frontend/dist`.
+
+## Project layout
+
+```text
+Backend/
+  cmd/api/            entry point: config, routes, graceful shutdown
+  internal/auth/      Google sign-in, access tokens, refresh, logout
+  internal/habtrack/  model (rules), handler (HTTP), postgres (SQL), tests
+  internal/httpx/     logging, recovery, security headers, rate limit, static files
+  internal/database/  migration runner
+  migrations/         forward-only SQL files
+Frontend/src/
+  App.jsx             routes, sign-in redirects, 404, error boundary
+  features/auth/      Login, session storage, background token refresh
+  features/habtrack/  dashboard, tasks, categories, calendar, API client
+  shared/             router, data hook, form fields, UI pieces, shared CSS
+```
