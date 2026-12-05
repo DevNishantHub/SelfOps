@@ -63,7 +63,7 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now()
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims{s.owner, jwt.RegisteredClaims{Issuer: "selfops", Audience: jwt.ClaimStrings{"selfops-api"}, Subject: id.Subject, IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(15 * time.Minute))}})
+	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims{s.owner, jwt.RegisteredClaims{Issuer: "selfops", Audience: jwt.ClaimStrings{"selfops-api"}, Subject: id.Subject, IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(7 * time.Hour))}})
 	signed, err := token.SignedString(s.key)
 	if err != nil {
 		http.Error(w, "authentication unavailable", 500)
