@@ -1,40 +1,65 @@
+// Command api runs the SelfOps HTTP API (and, when STATIC_DIR is set, serves the
+// built frontend too).
 package main
 
 import (
 	"context"
 	"database/sql"
 	"errors"
-	"github.com/DevNishantHub/SelfOps/Backend/internal/auth"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
+	"strings"
+	"syscall"
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/joho/godotenv"
 
+	"github.com/DevNishantHub/SelfOps/Backend/internal/auth"
 	"github.com/DevNishantHub/SelfOps/Backend/internal/database"
 	"github.com/DevNishantHub/SelfOps/Backend/internal/habtrack"
 	"github.com/DevNishantHub/SelfOps/Backend/internal/health"
+	"github.com/DevNishantHub/SelfOps/Backend/internal/httpx"
 	"github.com/DevNishantHub/SelfOps/Backend/migrations"
 )
 
 func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// env returns the value of an environment variable, or fallback when it is empty.
+func env(key, fallback string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func run() error {
 	if err := godotenv.Load(); err != nil && !errors.Is(err, os.ErrNotExist) {
-		log.Fatal("could not load .env; check file permissions and syntax")
+		return errors.New("could not load .env; check file permissions and syntax")
 	}
 
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "8080"
-	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
-	mux := http.NewServeMux()
-	login := auth.New(os.Getenv("GOOGLE_CLIENT_ID"), os.Getenv("AUTH_ALLOWED_EMAIL"), os.Getenv("JWT_SECRET"))
+	clientID := os.Getenv("GOOGLE_CLIENT_ID")
+	login := auth.New(clientID, os.Getenv("AUTH_ALLOWED_EMAIL"), os.Getenv("JWT_SECRET"))
 	if login == nil {
 		log.Print("Auth unavailable. Check GOOGLE_CLIENT_ID, AUTH_ALLOWED_EMAIL and JWT_SECRET")
 	}
-	mux.HandleFunc("POST /auth/google", login.Login)
+
+	mux := http.NewServeMux()
+	limiter := httpx.NewLimiter(10, time.Minute) // sign-in attempts per client per minute
+	limiter.TrustProxy = env("TRUST_PROXY", "") == "1"
+	mux.Handle("POST /auth/google", limiter.Middleware(http.HandlerFunc(login.Login)))
+	mux.HandleFunc("POST /auth/refresh", login.Refresh)
+	mux.HandleFunc("POST /auth/logout", login.Logout)
 	mux.HandleFunc("GET /auth/client-id", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if login == nil {
@@ -42,39 +67,91 @@ func main() {
 			return
 		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.Write([]byte(os.Getenv("GOOGLE_CLIENT_ID")))
+		_, _ = w.Write([]byte(clientID))
 	})
 	mux.HandleFunc("GET /health", health.Check)
+
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL == "" {
 		log.Print("DATABASE_URL is unset; database readiness will report unavailable")
 		mux.HandleFunc("GET /health/ready", health.Ready(nil))
+		mux.HandleFunc("/habtrack/", func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "database unavailable", http.StatusServiceUnavailable)
+		})
 	} else {
 		db, err := sql.Open("pgx", databaseURL)
 		if err != nil {
-			log.Fatal("could not initialize PostgreSQL; check DATABASE_URL")
+			return errors.New("could not initialize PostgreSQL; check DATABASE_URL")
 		}
 		defer db.Close()
+		db.SetMaxOpenConns(10)
+		db.SetConnMaxLifetime(30 * time.Minute)
 		mux.HandleFunc("GET /health/ready", health.Ready(db.PingContext))
 
-		// Create or update tables, then expose the HabTrack API.
-		migrateCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		// Wait briefly for the database (it may still be starting), then create
+		// or update the tables.
+		if err := waitForDB(ctx, db, 20*time.Second); err != nil {
+			return fmt.Errorf("database not reachable: %w", err)
+		}
+		migrateCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		err = database.Migrate(migrateCtx, db, migrations.Files)
 		cancel()
 		if err != nil {
-			log.Fatalf("database migration failed: %v", err)
+			return fmt.Errorf("database migration failed: %w", err)
 		}
+
+		store := habtrack.NewPostgresStore(db)
+		go store.RunRepeater(ctx, time.Minute, time.Now) // starts new occurrences of repeating tasks
 		private := http.NewServeMux()
-		habtrack.NewHandler(habtrack.NewPostgresStore(db)).Register(private)
+		habtrack.NewHandler(store).Register(private)
 		mux.Handle("/habtrack/", login.Protect(private))
 	}
 
-	server := &http.Server{
-		Addr:              "127.0.0.1:" + port,
-		Handler:           mux,
-		ReadHeaderTimeout: 5 * time.Second,
+	if dir := env("STATIC_DIR", ""); dir != "" {
+		mux.Handle("/", httpx.SPA(dir))
+		log.Printf("serving frontend from %s", dir)
 	}
 
-	log.Printf("SelfOps API listening on %s", server.Addr)
-	log.Fatal(server.ListenAndServe())
+	server := &http.Server{
+		Addr:              env("BIND_ADDR", "127.0.0.1") + ":" + env("PORT", "8080"),
+		Handler:           httpx.Chain(mux, httpx.RequestID(), httpx.Recover(), httpx.Logger(), httpx.SecurityHeaders()),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    32 << 10,
+	}
+
+	serverErr := make(chan error, 1)
+	go func() {
+		log.Printf("SelfOps API listening on %s", server.Addr)
+		serverErr <- server.ListenAndServe()
+	}()
+
+	select {
+	case err := <-serverErr:
+		return err
+	case <-ctx.Done():
+		log.Print("shutting down")
+	}
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return server.Shutdown(shutdownCtx)
+}
+
+// waitForDB pings the database until it answers or the timeout passes.
+func waitForDB(ctx context.Context, db *sql.DB, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	for {
+		err := db.PingContext(ctx)
+		if err == nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
 }
