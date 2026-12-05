@@ -10,7 +10,7 @@ SelfOps is an early-stage project for managing personal finances and recurring t
 
 ## Run locally
 
-Use Node.js 22.12 or newer with npm, and Go 1.22 or newer.
+Use Node.js 22.12 or newer with npm, Go 1.25 or newer, and Docker Compose for local PostgreSQL.
 
 ### Frontend
 
@@ -42,3 +42,20 @@ curl http://localhost:8080/health
 ```
 
 From `Backend`, run `go test ./...` to test the API.
+
+### PostgreSQL
+
+From `Backend` in WSL, copy `.env.example` to `.env` on first setup and start the database.
+
+```sh
+cp -n .env.example .env
+docker compose up -d --wait
+```
+
+Start the API from `Backend` in PowerShell or WSL. It loads `.env` from that directory automatically. Existing environment variables take precedence.
+
+```sh
+go run ./cmd/api
+```
+
+`GET /health/ready` returns HTTP `200 OK` when the backend can connect to PostgreSQL and `503 Service Unavailable` otherwise. `GET /health` continues to check whether the API is running.
