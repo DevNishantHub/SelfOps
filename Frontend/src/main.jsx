@@ -1,8 +1,11 @@
+import Calendar from "./features/habtrack/calendar/Calendar.jsx";
 import { createRoot } from "react-dom/client";
 import { useState, useEffect, useCallback } from "react";
 import HomePage from "./pages/home/HomePage.jsx";
 import Login from "./features/auth/Login.jsx";
 import Dashboard from "./features/habtrack/Dashboard.jsx";
+import Overview from "./features/habtrack/Overview.jsx";
+import AppShell from "./features/habtrack/layout/AppShell.jsx";
 import TaskForm from "./features/habtrack/tasks/TaskForm.jsx";
 import "./shared/workspace.css";
 
@@ -52,28 +55,35 @@ function Workspace() {
     return () => clearTimeout(timer);
   }, [session, logout]);
   const taskPage = path.match(/^\/dashboard\/tasks\/(?:new|(\d+)\/edit)\/?$/);
-  return (
-    <div className="workspace">
-      <header>
-        <a href="/">
-          <img src="/selfops-logo.svg" width="145" alt="SelfOps home" />
-        </a>
-        {session && <button onClick={() => logout()}>Sign out</button>}
-      </header>
-      {session ? (
-        taskPage ? (
-          <TaskForm
-            key={path}
-            token={session.access_token}
-            logout={logout}
-            id={taskPage[1]}
-          />
-        ) : (
-          <Dashboard selectedId={path.match(/^\/dashboard\/tasks\/(\d+)\/?$/)?.[1]} token={session.access_token} logout={logout} />
-        )
-      ) : (
+  // Signed out: just the logo and the sign-in card.
+  if (!session)
+    return (
+      <div className="workspace">
+        <header>
+          <a href="/">
+            <img src="/selfops-logo.svg" width="145" alt="SelfOps home" />
+          </a>
+        </header>
         <Login onLogin={login} message={message} />
-      )}
+      </div>
+    );
+
+  // Signed in: every page lives inside the navbar + sidebar shell.
+  const token = session.access_token;
+  const selectedId = path.match(/^\/dashboard\/tasks\/(\d+)\/?$/)?.[1];
+  return (
+    <div className="workspace app">
+      <AppShell path={path} logout={logout}>
+        {taskPage ? (
+          <TaskForm key={path} token={token} logout={logout} id={taskPage[1]} />
+        ) : /^\/dashboard\/?$/.test(path) ? (
+          <Overview token={token} logout={logout} />
+        ) : /^\/dashboard\/calendar\/?$/.test(path) ? (
+          <Calendar token={token} logout={logout} />
+        ) : (
+          <Dashboard selectedId={selectedId} token={token} logout={logout} />
+        )}
+      </AppShell>
     </div>
   );
 }
