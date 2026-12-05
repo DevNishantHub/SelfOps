@@ -1,4 +1,3 @@
-import Ball from "../../shared/Ball.jsx";
 import { useLayoutEffect, useRef } from 'react';
 import './homepage.css';
 
@@ -52,7 +51,6 @@ export default function HomePage() {
 
         </div>
         <div ref={artwork} className="hero-art" aria-hidden="true">
-          <Ball className="home-friend" />
           <div className="chart-preview"><i></i><i></i><i></i><i></i><i></i></div>
           <div className="task-preview">
             <span>✓</span><span>✓</span><span></span>

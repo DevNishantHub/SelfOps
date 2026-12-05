@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import Ball from "../../shared/Ball.jsx";
 
 export default function Login({ onLogin, message }) {
   const button = useRef(null);
@@ -81,7 +80,6 @@ export default function Login({ onLogin, message }) {
   return (
     <main className="signin">
       <article>
-        <Ball className="login-friend" />
         <h1>Welcome back<span>.</span></h1>
         <p>Sign in with your workspace Gmail account.</p>
         <div ref={button} />

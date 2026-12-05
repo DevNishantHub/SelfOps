@@ -33,87 +33,6 @@
     background: var(--color-candy);
   }
 
-  .dashboard-ball-track {
-    position: absolute;
-    inset: auto 0 100%;
-    pointer-events: none;
-  }
-
-  .dashboard-ball {
-    position: absolute;
-    bottom: 0;
-    left: 50%;
-    width: 4.25rem;
-    aspect-ratio: 1;
-    translate: -50%;
-    overflow: hidden;
-    border: 2px solid black;
-    border-radius: 50%;
-    background: var(--color-candy);
-    box-shadow: inset -0.35rem -0.42rem #0003;
-    transform-origin: center bottom;
-  }
-
-  .dashboard-ball-stripe {
-    position: absolute;
-    inset: 7%;
-    border: 2px dashed #fff9;
-    border-radius: 50%;
-  }
-
-  .dashboard-ball-eyes {
-    position: absolute;
-    inset: 30% 0 auto;
-    display: flex;
-    justify-content: center;
-    gap: 0.27rem;
-  }
-
-  .dashboard-ball-eyes i {
-    display: grid;
-    width: 1.13rem;
-    height: 1.37rem;
-    place-items: center;
-    border-radius: 50%;
-    background: white;
-  }
-
-  .dashboard-ball-eyes i::after {
-    content: "";
-    width: 0.38rem;
-    aspect-ratio: 1;
-    border-radius: 50%;
-    background: black;
-    translate: var(--gaze-x, 0px) var(--gaze-y, 0px);
-  }
-
-  @media (prefers-reduced-motion: no-preference) {
-    .dashboard-button { transition: background-color 220ms ease; }
-    .dashboard-ball {
-      animation: ball-travel 12s ease-in-out infinite, ball-hop 6s ease infinite;
-    }
-
-    .dashboard-ball-stripe { animation: ball-roll 12s ease-in-out infinite; }
-
-    @keyframes ball-travel {
-      0%, 100% { left: 50%; }
-      25% { left: max(2.25rem, 12%); }
-      75% { left: min(100% - 2.25rem, 88%); }
-    }
-
-    @keyframes ball-hop {
-      0%, 36%, 62%, 100% { transform: none; }
-      40%, 60% { transform: scale(1.10, 0.90); }
-      50% { transform: translateY(-1.7rem) scale(0.95, 1.05); }
-    }
-
-    @keyframes ball-roll {
-      0%, 100% { rotate: 0deg; }
-      25% { rotate: -270deg; }
-      75% { rotate: 270deg; }
-    }
-  }
-
   .welcome-screen {
     display: none;
   }
@@ -242,7 +161,6 @@
     overflow: hidden;
     border-radius: 1.25rem;
     background-color: var(--color-candy);
-    background-image: radial-gradient(#0004 1px, transparent 1px);
     background-size: 13px 13px;
   }
 
