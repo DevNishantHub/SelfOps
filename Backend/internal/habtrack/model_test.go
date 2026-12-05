@@ -91,6 +91,74 @@ func TestUpdateKeepsLongTermDeadlineRule(t *testing.T) {
 	}
 }
 
+func patch(t *testing.T, body string) UpdateTaskInput {
+	t.Helper()
+	var in UpdateTaskInput
+	if err := json.Unmarshal([]byte(body), &in); err != nil {
+		t.Fatal(err)
+	}
+	return in
+}
+
+func TestUpdateRejectsNullForRequiredFields(t *testing.T) {
+	base := Task{Title: "a", Type: TypeDaily, Status: StatusPending}
+	for _, field := range []string{"title", "type", "status"} {
+		_, err := patch(t, `{"`+field+`":null}`).Apply(base, testNow)
+		if err == nil || !strings.Contains(err.Error(), field+" cannot be null") {
+			t.Errorf("%s: error = %v, want a null rejection", field, err)
+		}
+	}
+	got, err := patch(t, `{"description":null}`).Apply(Task{Title: "a", Type: TypeDaily, Description: "old"}, testNow)
+	if err != nil || got.Description != "" {
+		t.Fatalf("null description must clear it: %+v err=%v", got, err)
+	}
+}
+
+func TestUpdateDeadlineInThePast(t *testing.T) {
+	past := testNow.Add(-time.Hour)
+	base := Task{Title: "a", Type: TypeDaily, Status: StatusPending, Deadline: &past}
+
+	// Re-sending the unchanged (already past) deadline is allowed: editing an overdue task.
+	if _, err := patch(t, `{"deadline":"`+past.Format(time.RFC3339)+`"}`).Apply(base, testNow); err != nil {
+		t.Fatalf("unchanged past deadline: %v", err)
+	}
+	// Moving it to a different past time is not.
+	earlier := past.Add(-time.Hour).Format(time.RFC3339)
+	if _, err := patch(t, `{"deadline":"`+earlier+`"}`).Apply(base, testNow); err == nil {
+		t.Fatal("a new past deadline must be rejected")
+	}
+}
+
+func TestUpdateRepeatRules(t *testing.T) {
+	deadline := testNow.Add(time.Hour)
+	repeating := Task{Title: "a", Type: TypeDaily, Status: StatusPending, Deadline: &deadline, RepeatZone: "Asia/Kolkata"}
+
+	if _, err := patch(t, `{"deadline":null}`).Apply(repeating, testNow); err == nil {
+		t.Fatal("clearing the deadline of a repeating task must fail")
+	}
+	got, err := patch(t, `{"type":"long_term"}`).Apply(repeating, testNow)
+	if err != nil || got.RepeatZone != "" {
+		t.Fatalf("switching to long_term must stop repeating: %+v err=%v", got, err)
+	}
+	if _, err := patch(t, `{"type":"long_term","repeat_timezone":"UTC"}`).Apply(repeating, testNow); err == nil {
+		t.Fatal("long_term plus an explicit repeat zone must fail")
+	}
+	if _, err := patch(t, `{"repeat_timezone":"Mars/Base"}`).Apply(repeating, testNow); err == nil {
+		t.Fatal("unknown timezone must fail")
+	}
+	old := testNow.Add(-24 * time.Hour)
+	history := Task{Title: "a", Type: TypeDaily, Status: StatusDone, Deadline: &deadline, SupersededAt: &old}
+	if _, err := patch(t, `{"repeat_timezone":"UTC"}`).Apply(history, testNow); err == nil {
+		t.Fatal("a superseded occurrence must not be made repeating")
+	}
+}
+
+func TestEscapeLike(t *testing.T) {
+	if got := escapeLike(`50%_\x`); got != `50\%\_\\x` {
+		t.Fatalf("escapeLike = %q", got)
+	}
+}
+
 func TestStatusTracksCompletedAt(t *testing.T) {
 	task := Task{Status: StatusStarted}
 

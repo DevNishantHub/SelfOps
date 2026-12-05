@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -29,7 +30,8 @@ func NewPostgresStore(db *sql.DB) *PostgresStore { return &PostgresStore{db: db}
 // fetches the category name so tasks come back self-contained.
 const taskSelect = `
 SELECT t.id, t.title, t.description, t.type, t.status, t.category_id, c.name,
-       t.created_at, t.updated_at, t.deadline, t.completed_at, t.repeat_timezone
+       t.created_at, t.updated_at, t.deadline, t.completed_at, t.repeat_timezone,
+       t.series_id, t.superseded_at
 FROM habtrack_tasks t
 LEFT JOIN habtrack_categories c ON c.id = t.category_id`
 
@@ -40,7 +42,8 @@ type rowScanner interface{ Scan(dest ...any) error }
 func scanTask(r rowScanner) (Task, error) {
 	var t Task
 	err := r.Scan(&t.ID, &t.Title, &t.Description, &t.Type, &t.Status, &t.CategoryID,
-		&t.CategoryName, &t.CreatedAt, &t.UpdatedAt, &t.Deadline, &t.CompletedAt, &t.RepeatZone)
+		&t.CategoryName, &t.CreatedAt, &t.UpdatedAt, &t.Deadline, &t.CompletedAt, &t.RepeatZone,
+		&t.SeriesID, &t.SupersededAt)
 	return t, err
 }
 
@@ -89,12 +92,16 @@ func (s *PostgresStore) GetTask(ctx context.Context, id int64) (Task, error) {
 	return t, nil
 }
 
-// ListTasks returns tasks matching the filter. Order: tasks with the nearest
-// deadline first, tasks without a deadline last, newest first as a tie-breaker.
-func (s *PostgresStore) ListTasks(ctx context.Context, f TaskFilter) ([]Task, error) {
-	if err := s.advanceRepeats(ctx, time.Now()); err != nil {
-		return nil, err
-	}
+// escapeLike makes user text match literally inside LIKE/ILIKE, so "50%" or
+// "a_b" do not act as wildcards.
+func escapeLike(v string) string {
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(v)
+}
+
+// taskWhere builds the WHERE clause (with a leading " WHERE ", or empty) and its
+// arguments for a filter. Past occurrences of repeating tasks are hidden unless
+// the filter asks for history or for one series.
+func taskWhere(f TaskFilter) (string, []any) {
 	var (
 		where []string
 		args  []any
@@ -124,39 +131,64 @@ func (s *PostgresStore) ListTasks(ctx context.Context, f TaskFilter) ([]Task, er
 		add("t.deadline >= $%d", *f.DueAfter)
 	}
 	if f.OverdueOnly {
-		where = append(where, "t.deadline < now() AND t.status <> 'done'")
+		add("t.status <> 'done' AND t.deadline < $%d", f.now())
 	}
 	if f.Search != "" {
-		add("t.title ILIKE '%%' || $%d || '%%'", f.Search)
+		add(`t.title ILIKE '%%' || $%d || '%%'`, escapeLike(f.Search))
+	}
+	if f.SeriesID != nil {
+		add("t.series_id = $%d", *f.SeriesID)
+	} else if !f.IncludeHistory {
+		where = append(where, "t.superseded_at IS NULL")
+	}
+	if len(where) == 0 {
+		return "", args
+	}
+	return " WHERE " + strings.Join(where, " AND "), args
+}
+
+// ListTasks returns one page of tasks matching the filter, plus the total
+// number of matches. Order: tasks with the nearest deadline first, tasks
+// without a deadline last, newest first as a tie-breaker (optionally with
+// finished tasks after unfinished ones).
+func (s *PostgresStore) ListTasks(ctx context.Context, f TaskFilter) ([]Task, int, error) {
+	where, args := taskWhere(f)
+
+	var total int
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM habtrack_tasks t`+where, args...).Scan(&total); err != nil {
+		return nil, 0, err
 	}
 
-	query := taskSelect
-	if len(where) > 0 {
-		query += " WHERE " + strings.Join(where, " AND ")
+	order := " ORDER BY t.deadline ASC NULLS LAST, t.created_at DESC, t.id DESC"
+	if f.NewestFirst {
+		order = " ORDER BY t.deadline DESC NULLS LAST, t.id DESC"
+	} else if f.OpenFirst {
+		order = " ORDER BY (t.status = 'done') ASC, t.deadline ASC NULLS LAST, t.created_at DESC, t.id DESC"
 	}
 	args = append(args, f.Limit, f.Offset)
-	query += fmt.Sprintf(" ORDER BY t.deadline ASC NULLS LAST, t.created_at DESC, t.id DESC LIMIT $%d OFFSET $%d",
-		len(args)-1, len(args))
+	query := taskSelect + where + order + fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(args)-1, len(args))
 
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
 
-	now := time.Now()
+	now := f.now()
 	tasks := []Task{} // empty slice, so JSON shows [] and not null
 	for rows.Next() {
 		t, err := scanTask(rows)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		t.MarkOverdue(now)
 		tasks = append(tasks, t)
 	}
-	return tasks, rows.Err()
+	return tasks, total, rows.Err()
 }
 
+// PatchTask applies a partial update inside one transaction. The row is locked
+// so concurrent edits cannot overwrite each other.
 func (s *PostgresStore) PatchTask(ctx context.Context, id int64, in UpdateTaskInput, clock func() time.Time) (Task, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -205,9 +237,6 @@ func (s *PostgresStore) DeleteTask(ctx context.Context, id int64) error {
 // Summary counts tasks by status and by type, plus how many are overdue.
 // Every status and type appears in the result, with 0 when none match.
 func (s *PostgresStore) Summary(ctx context.Context, now time.Time) (Summary, error) {
-	if err := s.advanceRepeats(ctx, now); err != nil {
-		return Summary{}, err
-	}
 	sum := Summary{ByStatus: map[Status]int{}, ByType: map[TaskType]int{}}
 	for _, st := range AllStatuses {
 		sum.ByStatus[st] = 0
@@ -216,7 +245,7 @@ func (s *PostgresStore) Summary(ctx context.Context, now time.Time) (Summary, er
 		sum.ByType[ty] = 0
 	}
 
-	rows, err := s.db.QueryContext(ctx, `SELECT status, type, count(*) FROM habtrack_tasks GROUP BY status, type`)
+	rows, err := s.db.QueryContext(ctx, `SELECT status, type, count(*) FROM habtrack_tasks WHERE superseded_at IS NULL GROUP BY status, type`)
 	if err != nil {
 		return sum, err
 	}
@@ -239,7 +268,7 @@ func (s *PostgresStore) Summary(ctx context.Context, now time.Time) (Summary, er
 	}
 
 	err = s.db.QueryRowContext(ctx,
-		`SELECT count(*) FROM habtrack_tasks WHERE deadline < $1 AND status <> 'done'`, now).Scan(&sum.Overdue)
+		`SELECT count(*) FROM habtrack_tasks WHERE superseded_at IS NULL AND deadline < $1 AND status <> 'done'`, now).Scan(&sum.Overdue)
 	return sum, err
 }
 
@@ -317,29 +346,65 @@ func (s *PostgresStore) DeleteCategory(ctx context.Context, id int64) error {
 	return nil
 }
 
-// Lock the current occurrence before advancing it. The statement atomically moves
-// the repeat setting to the latest occurrence, keeping historical rows intact.
-func (s *PostgresStore) advanceRepeats(ctx context.Context, now time.Time) error {
-	_, err := s.db.ExecContext(ctx, `
- WITH due AS MATERIALIZED (
-   SELECT *, deadline AT TIME ZONE NULLIF(repeat_timezone,'') AS local_due,
-          ($1::timestamptz AT TIME ZONE NULLIF(repeat_timezone,''))::date AS today,
-          CASE type WHEN 'weekly' THEN 7 ELSE 1 END AS days
-   FROM habtrack_tasks
-   WHERE repeat_timezone <> '' AND
-     (deadline AT TIME ZONE NULLIF(repeat_timezone,''))::date +
-       CASE type WHEN 'weekly' THEN 7 ELSE 1 END <=
-       ($1::timestamptz AT TIME ZONE NULLIF(repeat_timezone,''))::date
-   ORDER BY id FOR UPDATE
- ), retired AS (
-   UPDATE habtrack_tasks t SET repeat_timezone='', updated_at=now()
-   FROM due WHERE t.id=due.id RETURNING t.id
- )
- INSERT INTO habtrack_tasks(title,description,type,category_id,deadline,repeat_timezone)
- SELECT d.title,d.description,d.type,d.category_id,
-        (d.local_due + n * interval '1 day') AT TIME ZONE d.repeat_timezone,
-        CASE WHEN n+d.days > d.today-d.local_due::date THEN d.repeat_timezone ELSE '' END
- FROM due d JOIN retired USING(id)
- CROSS JOIN LATERAL generate_series(d.days,d.today-d.local_due::date,d.days) n`, now)
+// AdvanceRepeats starts the next occurrence of every repeating task whose
+// current occurrence is a full day (or week) old in its own timezone.
+//
+// For each such task, in one atomic statement, it
+//   - marks the old row as superseded (history) and stops it repeating, and
+//   - inserts one new pending row for the occurrence that covers today.
+//
+// Days that were missed while nothing ran are skipped rather than created, so
+// being away for a month never produces a month of overdue copies. Running it
+// again is harmless.
+func (s *PostgresStore) AdvanceRepeats(ctx context.Context, now time.Time) error {
+	_, err := s.db.ExecContext(ctx, advanceRepeatsSQL, now)
 	return err
+}
+
+const advanceRepeatsSQL = `
+WITH due AS MATERIALIZED (
+  SELECT t.id, t.title, t.description, t.type, t.category_id, t.repeat_timezone,
+         COALESCE(t.series_id, t.id) AS series_id,
+         t.deadline AT TIME ZONE NULLIF(t.repeat_timezone, '') AS local_due,
+         CASE t.type WHEN 'weekly' THEN 7 ELSE 1 END AS step,
+         ($1::timestamptz AT TIME ZONE NULLIF(t.repeat_timezone, ''))::date
+           - (t.deadline AT TIME ZONE NULLIF(t.repeat_timezone, ''))::date AS gap
+  FROM habtrack_tasks t
+  WHERE t.repeat_timezone <> '' AND t.superseded_at IS NULL
+    AND ($1::timestamptz AT TIME ZONE NULLIF(t.repeat_timezone, ''))::date
+        - (t.deadline AT TIME ZONE NULLIF(t.repeat_timezone, ''))::date
+        >= CASE t.type WHEN 'weekly' THEN 7 ELSE 1 END
+  ORDER BY t.id
+  FOR UPDATE OF t
+), retired AS (
+  UPDATE habtrack_tasks t
+  SET repeat_timezone = '', superseded_at = $1::timestamptz, series_id = due.series_id, updated_at = now()
+  FROM due WHERE t.id = due.id
+  RETURNING t.id
+)
+INSERT INTO habtrack_tasks (title, description, type, category_id, deadline, repeat_timezone, series_id)
+SELECT d.title, d.description, d.type, d.category_id,
+       (d.local_due + (d.gap / d.step * d.step) * interval '1 day') AT TIME ZONE d.repeat_timezone,
+       d.repeat_timezone, d.series_id
+FROM due d JOIN retired r USING (id)`
+
+// RunRepeater advances repeating tasks once straight away and then every
+// interval until ctx is cancelled. Errors are logged, never fatal.
+func (s *PostgresStore) RunRepeater(ctx context.Context, interval time.Duration, clock func() time.Time) {
+	run := func() {
+		if err := s.AdvanceRepeats(ctx, clock()); err != nil && ctx.Err() == nil {
+			log.Printf("habtrack: advance repeating tasks: %v", err)
+		}
+	}
+	run()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			run()
+		}
+	}
 }

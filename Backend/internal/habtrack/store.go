@@ -14,7 +14,9 @@ type Store interface {
 	// Tasks
 	CreateTask(ctx context.Context, in CreateTaskInput) (Task, error)
 	GetTask(ctx context.Context, id int64) (Task, error)
-	ListTasks(ctx context.Context, f TaskFilter) ([]Task, error)
+	// ListTasks returns one page of tasks and the total number matching the
+	// filter (ignoring Limit and Offset).
+	ListTasks(ctx context.Context, f TaskFilter) ([]Task, int, error)
 	PatchTask(ctx context.Context, id int64, in UpdateTaskInput, clock func() time.Time) (Task, error)
 	DeleteTask(ctx context.Context, id int64) error
 	Summary(ctx context.Context, now time.Time) (Summary, error)

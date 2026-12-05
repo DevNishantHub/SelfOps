@@ -8,8 +8,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"crypto/rand"
@@ -32,6 +34,16 @@ func newTestServer(t *testing.T) http.Handler {
 }
 
 func newTestStore(t *testing.T) *PostgresStore {
+	t.Helper()
+	db := newTestDB(t)
+	if err := database.Migrate(context.Background(), db, migrations.Files); err != nil {
+		t.Fatal(err)
+	}
+	return NewPostgresStore(db)
+}
+
+// newTestDB returns a connection to a fresh, empty schema (no tables yet).
+func newTestDB(t *testing.T) *sql.DB {
 	t.Helper()
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
@@ -62,11 +74,7 @@ func newTestStore(t *testing.T) *PostgresStore {
 	cfg.RuntimeParams["search_path"] = schema
 	db := stdlib.OpenDB(*cfg)
 	t.Cleanup(func() { db.Close() })
-	ctx := context.Background()
-	if err := database.Migrate(ctx, db, migrations.Files); err != nil {
-		t.Fatal(err)
-	}
-	return NewPostgresStore(db)
+	return db
 }
 
 // call sends one request to the API and returns the status and decoded JSON body.
@@ -243,6 +251,15 @@ func TestTaskPagesRespectTypeAndOffset(t *testing.T) {
 	}
 }
 
+func countTasks(t *testing.T, store *PostgresStore, where string) int {
+	t.Helper()
+	var n int
+	if err := store.db.QueryRow("SELECT count(*) FROM habtrack_tasks WHERE " + where).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
 func TestDailyRepeatAcrossDST(t *testing.T) {
 	store := newTestStore(t)
 	ctx := context.Background()
@@ -251,14 +268,178 @@ func TestDailyRepeatAcrossDST(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Date(2026, 3, 9, 12, 0, 0, 0, time.UTC)
-	for i := 0; i < 2; i++ {
-		if err := store.advanceRepeats(ctx, now); err != nil {
+	for i := 0; i < 2; i++ { // the second run must change nothing
+		if err := store.AdvanceRepeats(ctx, now); err != nil {
 			t.Fatal(err)
 		}
 	}
-	var total, active, onTime int
-	err = store.db.QueryRow("SELECT count(*), count(*) FILTER (WHERE repeat_timezone <> ''), count(*) FILTER (WHERE deadline = '2026-03-09 13:00Z') FROM habtrack_tasks").Scan(&total, &active, &onTime)
-	if err != nil || total != 3 || active != 1 || onTime != 1 {
-		t.Fatalf("total=%d active=%d onTime=%d error=%v", total, active, onTime, err)
+	// Missed days are skipped: the old row becomes history and one new row
+	// covers today, still at 09:00 local time across the DST change.
+	if n := countTasks(t, store, "true"); n != 2 {
+		t.Fatalf("rows = %d, want 2 (history + today)", n)
+	}
+	if n := countTasks(t, store, "repeat_timezone <> '' AND superseded_at IS NULL AND deadline = '2026-03-09 13:00Z'"); n != 1 {
+		t.Fatalf("active occurrence at the right local time = %d, want 1", n)
+	}
+	if n := countTasks(t, store, "superseded_at IS NOT NULL AND repeat_timezone = '' AND series_id = (SELECT series_id FROM habtrack_tasks WHERE repeat_timezone <> '')"); n != 1 {
+		t.Fatalf("history row in the same series = %d, want 1", n)
+	}
+}
+
+func TestLongAbsenceCreatesOneOccurrence(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	if _, err := store.db.Exec("INSERT INTO habtrack_tasks(title,type,deadline,repeat_timezone) VALUES ('Read','daily','2026-01-01 15:00Z','UTC')"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AdvanceRepeats(ctx, time.Date(2026, 12, 5, 8, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	if n := countTasks(t, store, "superseded_at IS NULL"); n != 1 {
+		t.Fatalf("active rows after 11 months away = %d, want 1", n)
+	}
+	if n := countTasks(t, store, "true"); n != 2 {
+		t.Fatalf("total rows = %d, want 2 (no backfill)", n)
+	}
+}
+
+func TestWeeklyRepeatKeepsWeekday(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	// Monday 2026-11-02 18:00 UTC; "now" is 17 days later, so the current week's
+	// occurrence is Monday 2026-11-16 (14 days on), not the 19th.
+	if _, err := store.db.Exec("INSERT INTO habtrack_tasks(title,type,deadline,repeat_timezone) VALUES ('Review','weekly','2026-11-02 18:00Z','UTC')"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AdvanceRepeats(ctx, time.Date(2026, 11, 19, 9, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	if n := countTasks(t, store, "superseded_at IS NULL AND deadline = '2026-11-16 18:00Z'"); n != 1 {
+		t.Fatal("weekly occurrence did not land on the same weekday")
+	}
+}
+
+func TestHistoryIsHiddenButReachable(t *testing.T) {
+	store := newTestStore(t)
+	h := NewHandler(store)
+	mux := http.NewServeMux()
+	h.Register(mux)
+	ctx := context.Background()
+	if _, err := store.db.Exec("INSERT INTO habtrack_tasks(title,type,deadline,repeat_timezone) VALUES ('Stretch','daily','2026-11-01 10:00Z','UTC')"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AdvanceRepeats(ctx, time.Date(2026, 11, 3, 8, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+
+	if n := len(callList(t, mux, "/habtrack/tasks")); n != 1 {
+		t.Fatalf("default list = %d, want only the current occurrence", n)
+	}
+	if n := len(callList(t, mux, "/habtrack/tasks?include_history=true")); n != 2 {
+		t.Fatalf("with history = %d, want 2", n)
+	}
+	if got := callList(t, mux, "/habtrack/tasks?include_history=true&newest_first=true"); len(got) != 2 || got[0]["superseded_at"] != nil {
+		t.Fatalf("newest_first must list the current occurrence first: %v", got)
+	}
+	current := callList(t, mux, "/habtrack/tasks")[0]
+	series := int64(current["series_id"].(float64))
+	if n := len(callList(t, mux, "/habtrack/tasks?series_id="+strconv.FormatInt(series, 10))); n != 2 {
+		t.Fatalf("by series = %d, want 2", n)
+	}
+	_, sum := call(t, mux, "GET", "/habtrack/summary", "")
+	if sum["total"] != float64(1) {
+		t.Fatalf("summary total = %v, want 1 (history excluded)", sum["total"])
+	}
+}
+
+func TestListTotalCountAndSearchEscaping(t *testing.T) {
+	h := newTestServer(t)
+	for _, title := range []string{"Save 50% of pay", "Save 500 pages", "a_b", "axb"} {
+		if code, _ := call(t, h, "POST", "/habtrack/tasks", `{"title":"`+title+`","type":"daily"}`); code != 201 {
+			t.Fatalf("create %q = %d", title, code)
+		}
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/habtrack/tasks?limit=1&q=50%25", nil))
+	if rec.Code != 200 || rec.Header().Get("X-Total-Count") != "1" {
+		t.Fatalf("q=50%% -> %d, total %q (the %% must match literally)", rec.Code, rec.Header().Get("X-Total-Count"))
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/habtrack/tasks?limit=1&q=a_b", nil))
+	if rec.Header().Get("X-Total-Count") != "1" {
+		t.Fatalf("q=a_b total = %q, want 1 (_ must match literally)", rec.Header().Get("X-Total-Count"))
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/habtrack/tasks?limit=2", nil))
+	if rec.Header().Get("X-Total-Count") != "4" {
+		t.Fatalf("total = %q, want 4 regardless of limit", rec.Header().Get("X-Total-Count"))
+	}
+}
+
+func TestOpenFirstOrdering(t *testing.T) {
+	h := newTestServer(t)
+	call(t, h, "POST", "/habtrack/tasks", `{"title":"finished","type":"daily","status":"done"}`)
+	call(t, h, "POST", "/habtrack/tasks", `{"title":"open","type":"daily"}`)
+	got := callList(t, h, "/habtrack/tasks?open_first=true")
+	if len(got) != 2 || got[0]["title"] != "open" {
+		t.Fatalf("open_first order = %v", got)
+	}
+}
+
+func TestDatabaseRejectsInconsistentCompletion(t *testing.T) {
+	store := newTestStore(t)
+	if _, err := store.db.Exec("INSERT INTO habtrack_tasks(title,type,status) VALUES ('x','daily','done')"); err == nil {
+		t.Fatal("a done task without completed_at must violate the CHECK constraint")
+	}
+}
+
+// TestMigration0003CleansUpLegacyRepeats upgrades a database that holds rows
+// made by the old repeat implementation (one visible row per past day).
+func TestMigration0003CleansUpLegacyRepeats(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	old := fstest.MapFS{}
+	for _, name := range []string{"0001_habtrack.sql", "0002_task_repetition.sql"} {
+		body, err := migrations.Files.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		old[name] = &fstest.MapFile{Data: body}
+	}
+	if err := database.Migrate(ctx, db, old); err != nil {
+		t.Fatal(err)
+	}
+	_, err := db.Exec(`
+		INSERT INTO habtrack_tasks(title,type,deadline,repeat_timezone,status,completed_at) VALUES
+		 ('Walk','daily','2026-12-01 10:00Z','',  'done', now()),
+		 ('Walk','daily','2026-12-02 10:00Z','',  'pending', NULL),
+		 ('Walk','daily','2026-12-03 10:00Z','UTC','pending', NULL),
+		 ('One-off','daily','2026-12-01 10:00Z','','pending', NULL)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Corrupt-looking rows the new CHECK constraint must be able to cope with.
+	if _, err := db.Exec(`INSERT INTO habtrack_tasks(title,type,status) VALUES ('Odd','daily','done')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Migrate(ctx, db, migrations.Files); err != nil {
+		t.Fatalf("upgrade failed: %v", err)
+	}
+	store := NewPostgresStore(db)
+	count := func(where string) int { return countTasks(t, store, where) }
+	if n := count("superseded_at IS NOT NULL AND title = 'Walk'"); n != 2 {
+		t.Fatalf("legacy history rows hidden = %d, want 2", n)
+	}
+	if n := count("superseded_at IS NULL AND title = 'Walk' AND repeat_timezone = 'UTC'"); n != 1 {
+		t.Fatal("the active repeating row must stay visible")
+	}
+	if n := count("title = 'One-off' AND superseded_at IS NULL"); n != 1 {
+		t.Fatal("an unrelated task must not be hidden")
+	}
+	if n := count("title = 'Odd' AND completed_at IS NOT NULL"); n != 1 {
+		t.Fatal("a done task without completed_at must be repaired")
+	}
+	if n := count("title = 'Walk' AND series_id = (SELECT id FROM habtrack_tasks WHERE repeat_timezone = 'UTC')"); n != 3 {
+		t.Fatalf("rows linked into one series = %d, want 3", n)
 	}
 }

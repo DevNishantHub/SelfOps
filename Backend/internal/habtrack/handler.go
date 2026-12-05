@@ -102,18 +102,26 @@ func (h *Handler) createTask(w http.ResponseWriter, r *http.Request) {
 //	category_id=3                   uncategorized=true
 //	due_before=<RFC3339>            due_after=<RFC3339>
 //	overdue=true                    q=<text in title>
-//	limit=50 (max 200)              offset=0
+//	series_id=7                     include_history=true
+//	open_first=true                 newest_first=true
+//	limit=50 (max 200)   offset=0
+//
+// The total number of matches is sent in the X-Total-Count header. Past
+// occurrences of repeating tasks are left out unless include_history=true or
+// series_id is given.
 func (h *Handler) listTasks(w http.ResponseWriter, r *http.Request) {
 	f, err := parseTaskFilter(r)
 	if err != nil {
 		writeStoreError(w, err)
 		return
 	}
-	tasks, err := h.store.ListTasks(r.Context(), f)
+	f.Now = h.now()
+	tasks, total, err := h.store.ListTasks(r.Context(), f)
 	if err != nil {
 		writeStoreError(w, err)
 		return
 	}
+	w.Header().Set("X-Total-Count", strconv.Itoa(total))
 	writeJSON(w, http.StatusOK, tasks)
 }
 
@@ -158,6 +166,22 @@ func parseTaskFilter(r *http.Request) (TaskFilter, error) {
 	}
 	if f.DueAfter, err = parseTime(q.Get("due_after"), "due_after"); err != nil {
 		return f, err
+	}
+	if f.IncludeHistory, err = parseBool(q.Get("include_history"), "include_history"); err != nil {
+		return f, err
+	}
+	if f.OpenFirst, err = parseBool(q.Get("open_first"), "open_first"); err != nil {
+		return f, err
+	}
+	if f.NewestFirst, err = parseBool(q.Get("newest_first"), "newest_first"); err != nil {
+		return f, err
+	}
+	if v := q.Get("series_id"); v != "" {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || id <= 0 {
+			return f, invalid("series_id must be a positive number")
+		}
+		f.SeriesID = &id
 	}
 	if f.CategoryID != nil && f.Uncategorized {
 		return f, invalid("category_id and uncategorized cannot be combined")
@@ -258,7 +282,7 @@ func (h *Handler) updateTaskStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	saved, err := h.store.PatchTask(r.Context(), id, UpdateTaskInput{Status: &in.Status}, h.now)
+	saved, err := h.store.PatchTask(r.Context(), id, UpdateTaskInput{Status: Some(in.Status)}, h.now)
 	if err != nil {
 		writeStoreError(w, err)
 		return

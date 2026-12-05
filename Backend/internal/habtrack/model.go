@@ -99,8 +99,13 @@ type Category struct {
 
 // Task is one thing to do. CategoryName is filled from the category table so
 // the frontend does not need a second request. IsOverdue is computed, not stored.
+//
+// Repeating tasks: while a task repeats, RepeatZone holds the IANA timezone its
+// days are counted in. When a new day (or week) starts, the stored row is marked
+// SupersededAt and a fresh row for the current occurrence takes over. All rows
+// of one repeating task share SeriesID. Superseded rows are history: lists and
+// summaries leave them out unless asked.
 type Task struct {
-	RepeatZone   string     `json:"repeat_timezone,omitempty"`
 	ID           int64      `json:"id"`
 	Title        string     `json:"title"`
 	Description  string     `json:"description"`
@@ -112,6 +117,9 @@ type Task struct {
 	UpdatedAt    time.Time  `json:"updated_at"`
 	Deadline     *time.Time `json:"deadline"`
 	CompletedAt  *time.Time `json:"completed_at"` // set while status is "done"
+	RepeatZone   string     `json:"repeat_timezone"`
+	SeriesID     *int64     `json:"series_id"`
+	SupersededAt *time.Time `json:"superseded_at"`
 	IsOverdue    bool       `json:"is_overdue"`
 }
 
@@ -134,6 +142,9 @@ type Optional[T any] struct {
 	Set   bool
 	Value *T
 }
+
+// Some returns an Optional that is set to v (handy in tests and Go callers).
+func Some[T any](v T) Optional[T] { return Optional[T]{Set: true, Value: &v} }
 
 // UnmarshalJSON is only called when the key is present in the JSON body.
 func (o *Optional[T]) UnmarshalJSON(data []byte) error {
@@ -170,6 +181,7 @@ type CreateTaskInput struct {
 func (in *CreateTaskInput) Validate(now time.Time) error {
 	in.Title = strings.TrimSpace(in.Title)
 	in.Description = strings.TrimSpace(in.Description)
+	in.RepeatZone = strings.TrimSpace(in.RepeatZone)
 	if in.Status == "" {
 		in.Status = StatusPending
 	}
@@ -219,13 +231,14 @@ func repeatDeadline(zone string, typ TaskType, deadline *time.Time, now time.Tim
 }
 
 // UpdateTaskInput is the body of PATCH /habtrack/tasks/{id}. Only fields that
-// are present in the JSON are changed.
+// are present in the JSON are changed. An explicit null clears category_id,
+// deadline and description; it is rejected for title, type and status.
 type UpdateTaskInput struct {
-	RepeatZone  *string             `json:"repeat_timezone,omitempty"`
-	Title       *string             `json:"title"`
-	Description *string             `json:"description"`
-	Type        *TaskType           `json:"type"`
-	Status      *Status             `json:"status"`
+	RepeatZone  *string             `json:"repeat_timezone"`
+	Title       Optional[string]    `json:"title"`
+	Description Optional[string]    `json:"description"`
+	Type        Optional[TaskType]  `json:"type"`
+	Status      Optional[Status]    `json:"status"`
 	CategoryID  Optional[int64]     `json:"category_id"` // null removes the category
 	Deadline    Optional[time.Time] `json:"deadline"`    // null removes the deadline
 }
@@ -233,45 +246,71 @@ type UpdateTaskInput struct {
 // Apply validates the patch and merges it into task, returning the updated copy.
 // It also keeps completed_at in step with status (see setStatus).
 func (in UpdateTaskInput) Apply(task Task, now time.Time) (Task, error) {
-	if in.Title != nil {
-		title := strings.TrimSpace(*in.Title)
+	if in.Title.Set {
+		if in.Title.Value == nil {
+			return task, invalid("title cannot be null")
+		}
+		title := strings.TrimSpace(*in.Title.Value)
 		if err := validateTitle(title); err != nil {
 			return task, err
 		}
 		task.Title = title
 	}
-	if in.Description != nil {
-		desc := strings.TrimSpace(*in.Description)
+	if in.Description.Set {
+		desc := ""
+		if in.Description.Value != nil {
+			desc = strings.TrimSpace(*in.Description.Value)
+		}
 		if err := validateDescription(desc); err != nil {
 			return task, err
 		}
 		task.Description = desc
 	}
-	if in.Type != nil {
-		if !in.Type.Valid() {
+	if in.Type.Set {
+		if in.Type.Value == nil {
+			return task, invalid("type cannot be null")
+		}
+		if !in.Type.Value.Valid() {
 			return task, invalid("type must be one of: daily, weekly, long_term")
 		}
-		task.Type = *in.Type
+		task.Type = *in.Type.Value
+		if task.Type == TypeLongTerm && in.RepeatZone == nil {
+			task.RepeatZone = "" // long term tasks cannot repeat, so stop repeating
+		}
+	}
+	if in.RepeatZone != nil {
+		task.RepeatZone = strings.TrimSpace(*in.RepeatZone)
 	}
 	if in.CategoryID.Set {
 		task.CategoryID = in.CategoryID.Value
 	}
 	if in.Deadline.Set {
-		task.Deadline = in.Deadline.Value
+		d := in.Deadline.Value
+		unchanged := d != nil && task.Deadline != nil && d.Equal(*task.Deadline)
+		if d != nil && d.Before(now) && !unchanged {
+			return task, invalid("deadline cannot be in the past")
+		}
+		if d == nil && task.RepeatZone != "" {
+			return task, invalid("repeating tasks need a deadline; turn repeat off first")
+		}
+		task.Deadline = d
 	}
-	if in.Status != nil {
-		if !in.Status.Valid() {
+	if in.Status.Set {
+		if in.Status.Value == nil {
+			return task, invalid("status cannot be null")
+		}
+		if !in.Status.Value.Valid() {
 			return task, invalid("status must be one of: pending, started, stalled, partially_done, done")
 		}
-		task.setStatus(*in.Status, now)
+		task.setStatus(*in.Status.Value, now)
 	}
 
-	// Re-check the rule that must hold after every change.
+	// Re-check the rules that must hold after every change.
 	if task.Type == TypeLongTerm && task.Deadline == nil {
 		return task, invalid("deadline is required for long_term tasks")
 	}
-	if in.RepeatZone != nil {
-		task.RepeatZone = *in.RepeatZone
+	if task.SupersededAt != nil && task.RepeatZone != "" {
+		return task, invalid("a past occurrence cannot repeat; edit the current one instead")
 	}
 	var err error
 	task.Deadline, err = repeatDeadline(task.RepeatZone, task.Type, task.Deadline, now)
@@ -351,16 +390,29 @@ func validateColor(c *string) error {
 
 // TaskFilter narrows GET /habtrack/tasks. A nil/zero field means "no filter".
 type TaskFilter struct {
-	Type          *TaskType
-	Status        *Status
-	CategoryID    *int64
-	Uncategorized bool       // only tasks without a category
-	DueBefore     *time.Time // deadline <= this
-	DueAfter      *time.Time // deadline >= this
-	OverdueOnly   bool       // deadline passed and not done
-	Search        string     // case-insensitive match on title
-	Limit         int
-	Offset        int
+	Type           *TaskType
+	Status         *Status
+	CategoryID     *int64
+	Uncategorized  bool       // only tasks without a category
+	DueBefore      *time.Time // deadline <= this
+	DueAfter       *time.Time // deadline >= this
+	OverdueOnly    bool       // deadline passed and not done
+	Search         string     // case-insensitive match on title
+	SeriesID       *int64     // only occurrences of one repeating task (includes history)
+	IncludeHistory bool       // also return superseded occurrences of repeating tasks
+	OpenFirst      bool       // list unfinished tasks before done ones
+	NewestFirst    bool       // latest deadline first (for history lists)
+	Now            time.Time  // clock for "overdue"; zero means time.Now()
+	Limit          int
+	Offset         int
+}
+
+// now returns the filter's clock, or the real time when none was set.
+func (f TaskFilter) now() time.Time {
+	if f.Now.IsZero() {
+		return time.Now()
+	}
+	return f.Now
 }
 
 // Summary is the dashboard overview returned by GET /habtrack/summary.
