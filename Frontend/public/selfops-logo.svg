@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="520" height="144" viewBox="0 0 520 144" role="img" aria-labelledby="title">
+  <title id="title">SelfOps</title>
+  <rect x="8" y="8" width="128" height="128" rx="30" fill="#000"/>
+  <path d="M94 44H60a14 14 0 0 0 0 28h24a14 14 0 0 1 0 28H50" fill="none" stroke="#fff" stroke-width="12" stroke-linecap="round"/>
+  <circle cx="100" cy="44" r="9" fill="#dc1639"/>
+  <circle cx="44" cy="100" r="9" fill="#dc1639"/>
+  <text x="160" y="98" fill="#000" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="77" letter-spacing="-4">Self<tspan fill="#dc1639">Ops</tspan></text>
+</svg>
