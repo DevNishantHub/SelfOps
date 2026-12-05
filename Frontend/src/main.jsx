@@ -4,11 +4,21 @@ import HomePage from "./other/HomePage.jsx";
 import Login from "./other/Login.jsx";
 import Dashboard from "./other/Dashboard.jsx";
 import "./other/workspace.css";
+import { clearSession, restoreSession, saveSession } from "./other/session.js";
 
 function Workspace() {
-  const [session, setSession] = useState(null);
+  const [session, setSession] = useState(restoreSession);
+  const login = useCallback((result) => setSession(saveSession(result)), []);
+  useEffect(() => {
+    function onPageShow(event) {
+      if (event.persisted) location.reload();
+    }
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, []);
   const [message, setMessage] = useState("");
   const logout = useCallback((reason = "") => {
+    clearSession();
     setSession(null);
     setMessage(reason);
     window.google?.accounts.id.disableAutoSelect();
@@ -18,7 +28,7 @@ function Workspace() {
     if (!session) return;
     const timer = setTimeout(
       () => logout("Session expired. Please sign in again."),
-      session.expires_in * 1000,
+      session.expiresAt - Date.now(),
     );
     return () => clearTimeout(timer);
   }, [session, logout]);
@@ -33,7 +43,7 @@ function Workspace() {
       {session ? (
         <Dashboard token={session.access_token} logout={logout} />
       ) : (
-        <Login onLogin={setSession} message={message} />
+        <Login onLogin={login} message={message} />
       )}
     </div>
   );
