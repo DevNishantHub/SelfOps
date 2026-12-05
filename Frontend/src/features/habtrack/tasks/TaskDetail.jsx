@@ -17,7 +17,7 @@ export default function TaskDetail({id, api, version, statuses, actions, change}
   }, [api,id,version,retry]);
 
   return <section className="panel task-detail" aria-label="Task details">
-    <Link href="/dashboard">Back to tasks</Link>
+    <Link href="/dashboard/tasks">Back to tasks</Link>
     {error ? <p role="alert">Could not open task ({error}). <button onClick={()=>setRetry(n=>n+1)}>Retry</button></p>
       : !task ? <p role="status">Loading task…</p> : <>
         <h2>{task.title}</h2>
@@ -28,6 +28,10 @@ export default function TaskDetail({id, api, version, statuses, actions, change}
         <dl>
           <dt>{task.is_overdue ? "Overdue" : "Due"}</dt><dd>{date(task.deadline)}</dd>
           <dt>Type</dt><dd>{task.type.replaceAll("_"," ")}</dd>
+          <dt>Repeat schedule</dt>
+          <dd>{task.repeat_timezone
+            ? (task.type === "weekly" ? "Every week" : "Every day")
+            : "Does not repeat"}</dd>
           <dt>Category</dt><dd>{task.category_name || "Uncategorized"}</dd>
           <dt>Created</dt><dd>{date(task.created_at)}</dd>
           <dt>Updated</dt><dd>{date(task.updated_at)}</dd>

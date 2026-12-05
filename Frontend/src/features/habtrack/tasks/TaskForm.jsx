@@ -1,14 +1,9 @@
-import Ball from "../../../shared/Ball.jsx";
+import { dayKey, parseDay } from "../calendar/dates.js";
 import { useEffect, useState } from "react";
 import { useApi } from "../api.js";
-import { Field, Group } from "../../../shared/forms.jsx";
+import { Field } from "../../../shared/forms.jsx";
 import { Link, navigate } from "../../../shared/nav.jsx";
 
-const HINTS = {
-  daily: "Do it today",
-  weekly: "Do it this week",
-  long_term: "A bigger goal with a deadline",
-};
 const label = (value) => value.replaceAll("_", " ");
 
 // Date helpers. <input type="datetime-local"> wants "YYYY-MM-DDTHH:mm" in local time.
@@ -31,6 +26,7 @@ const QUICK_DEADLINES = [
 ];
 
 const blank = {
+  repeat_timezone: "",
   title: "",
   description: "",
   type: "daily",
@@ -46,7 +42,11 @@ const blank = {
 export default function TaskForm({ token, logout, id }) {
   const api = useApi(token, logout);
   const [data, setData] = useState(null); // { options, categories, task }
-  const [form, setForm] = useState(blank);
+  const calendarDay = !id && parseDay(new URLSearchParams(location.search).get("date"));
+  const returnPath = calendarDay ? "/dashboard/calendar?date=" + dayKey(calendarDay) : "/dashboard";
+  const [form, setForm] = useState(() => calendarDay
+    ? { ...blank, deadline: dayKey(calendarDay) + "T23:59" }
+    : blank);
   const [errors, setErrors] = useState({}); // per-field messages
   const [error, setError] = useState(""); // message from the server
   const [loadError, setLoadError] = useState("");
@@ -68,6 +68,7 @@ export default function TaskForm({ token, logout, id }) {
         setData({ options, categories, task });
         if (task)
           setForm({
+            repeat_timezone: task.repeat_timezone || "",
             title: task.title,
             description: task.description,
             type: task.type,
@@ -104,11 +105,15 @@ export default function TaskForm({ token, logout, id }) {
     setError("");
     const first = Object.keys(found)[0];
     if (first) {
-      document.getElementById(first)?.focus();
+      const input = document.getElementById(first);
+      const section = input?.closest("details");
+      if (section) section.open = true;
+      input?.focus();
       return;
     }
 
     const body = {
+      repeat_timezone: form.type === "long_term" ? "" : form.repeat_timezone,
       title: form.title.trim(),
       description: form.description.trim(),
       type: form.type,
@@ -120,6 +125,7 @@ export default function TaskForm({ token, logout, id }) {
       // When editing, send only what changed.
       const old = data.task;
       const same = {
+        repeat_timezone: old.repeat_timezone || "",
         title: old.title,
         description: old.description,
         type: old.type,
@@ -134,7 +140,7 @@ export default function TaskForm({ token, logout, id }) {
           delete body[key];
       }
       if (!Object.keys(body).length) {
-        navigate("/dashboard");
+        navigate(returnPath);
         return;
       }
     }
@@ -142,7 +148,7 @@ export default function TaskForm({ token, logout, id }) {
     setSaving(true);
     try {
       await api(id ? "tasks/" + id : "tasks", id ? "PATCH" : "POST", body);
-      navigate("/dashboard");
+      navigate(returnPath);
     } catch (e) {
       setError(e.message);
       setSaving(false);
@@ -153,40 +159,37 @@ export default function TaskForm({ token, logout, id }) {
   if (loadError)
     return (
       <main className="form-page">
-        <Link className="back" href="/dashboard">
-          Back to tasks
+        <Link className="back" href={returnPath}>
+          Back to {calendarDay ? "calendar" : "dashboard"}
         </Link>
-        <div className="page-heading"><h1>{heading}</h1><Ball /></div>
+        <div className="page-heading"><h1>{heading}</h1></div>
         <p role="alert">{loadError}</p>
       </main>
     );
   if (!data)
     return (
       <main className="form-page">
-        <div className="page-heading"><h1>{heading}</h1><Ball /></div>
+        <div className="page-heading"><h1>{heading}</h1></div>
         <p role="status">Loading…</p>
       </main>
     );
 
-  const category = data.categories.find((c) => String(c.id) === form.category_id);
   return (
     <main className="form-page">
-      <Link className="back" href="/dashboard">
-        Back to tasks
+      <Link className="back" href={returnPath}>
+        Back to {calendarDay ? "calendar" : "dashboard"}
       </Link>
       <div className="page-heading"><h1>
         {heading}
         <span>.</span>
-      </h1><Ball /></div>
+      </h1></div>
 
-      <div className="form-grid">
+      <div className="task-composer">
         <form className="panel form" onSubmit={save} noValidate>
           <Field
             id="title"
             label="Title"
             error={errors.title}
-            count={form.title.length}
-            max={200}
           >
             <input
               id="title"
@@ -200,76 +203,21 @@ export default function TaskForm({ token, logout, id }) {
             />
           </Field>
 
-          <Group legend="Type" hint="How long this task lives.">
-            <div className="choices types">
-              {data.options.types.map((v) => (
-                <label key={v} className="choice">
-                  <input
-                    type="radio"
-                    name="type"
-                    value={v}
-                    checked={form.type === v}
-                    onChange={() => set("type", v)}
-                  />
-                  <span>
-                    <b>{label(v)}</b>
-                    <small>{HINTS[v]}</small>
-                  </span>
-                </label>
-              ))}
-            </div>
-          </Group>
-
-          <Group legend="Status">
-            <div className="choices statuses">
-              {data.options.statuses.map((v) => (
-                <label key={v} className="choice" data-status={v}>
-                  <input
-                    type="radio"
-                    name="status"
-                    value={v}
-                    checked={form.status === v}
-                    onChange={() => set("status", v)}
-                  />
-                  <span>
-                    <i className="dot" />
-                    {label(v)}
-                  </span>
-                </label>
-              ))}
-            </div>
-          </Group>
-
-          <Group legend="Category" hint="Optional. Add categories from the dashboard.">
-            <div className="choices categories">
-              <label className="choice">
-                <input
-                  type="radio"
-                  name="category"
-                  value=""
-                  checked={form.category_id === ""}
-                  onChange={() => set("category_id", "")}
-                />
-                <span>None</span>
+          <details className="task-settings" open={calendarDay || id ? true : undefined}>
+            <summary>Schedule and deadline</summary>
+            <div className="task-field-pair">
+            <Field id="type" label="Task type">
+              <select id="type" value={form.type} onChange={e => set("type", e.target.value)}>
+                {data.options.types.map(type => <option key={type} value={type}>{label(type)}</option>)}
+              </select>
+            </Field>
+            {form.type !== "long_term" && (
+              <label className="repeat-option"><input type="checkbox" checked={!!form.repeat_timezone}
+                onChange={e => set("repeat_timezone", e.target.checked ? Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" : "")} />
+                {form.type === "weekly" ? " Repeat every week" : " Repeat every day"}
               </label>
-              {data.categories.map((c) => (
-                <label key={c.id} className="choice">
-                  <input
-                    type="radio"
-                    name="category"
-                    value={c.id}
-                    checked={form.category_id === String(c.id)}
-                    onChange={() => set("category_id", String(c.id))}
-                  />
-                  <span>
-                    <i className="swatch" style={{ background: c.color || "black" }} />
-                    {c.name}
-                  </span>
-                </label>
-              ))}
+            )}
             </div>
-          </Group>
-
           <Field
             id="deadline"
             label={form.type === "long_term" ? "Deadline (required)" : "Deadline"}
@@ -306,6 +254,22 @@ export default function TaskForm({ token, logout, id }) {
             </div>
           </Field>
 
+          </details>
+          <details className="task-settings">
+            <summary>Status, category and notes</summary>
+            <div className="task-field-pair">
+            <Field id="status" label="Status">
+              <select id="status" value={form.status} onChange={e => set("status", e.target.value)}>
+                {data.options.statuses.map(status => <option key={status} value={status}>{label(status)}</option>)}
+              </select>
+            </Field>
+            <Field id="category" label="Category">
+              <select id="category" value={form.category_id} onChange={e => set("category_id", e.target.value)}>
+                <option value="">Uncategorized</option>
+                {data.categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </Field>
+            </div>
           <Field
             id="description"
             label="Notes"
@@ -322,38 +286,19 @@ export default function TaskForm({ token, logout, id }) {
             />
           </Field>
 
+          </details>
+
           {error && <p role="alert">{error}</p>}
           <div className="form-actions">
             <button className="primary" disabled={saving}>
               {saving ? "Saving…" : id ? "Save changes" : "Create task"}
             </button>
-            <Link className="button" href="/dashboard">
+            <Link className="button" href={returnPath}>
               Cancel
             </Link>
           </div>
         </form>
 
-        {/* Live preview: shows the card as it will look on the dashboard. */}
-        <aside className="preview" aria-label="Preview">
-          <p className="preview-title">Preview</p>
-          <article className="task" data-status={form.status}>
-            <span className="check" aria-hidden="true" />
-            <div className="task-body">
-              <div className="chips">
-                <span className="chip">{label(form.type)}</span>
-                <span className="chip">{category?.name || "Uncategorized"}</span>
-                <span className="pill">{label(form.status)}</span>
-              </div>
-              <h3>{form.title.trim() || "Your task title"}</h3>
-              {form.description.trim() && <p>{form.description.trim()}</p>}
-              {form.deadline && (
-                <p className="due">
-                  Due · {new Date(form.deadline).toLocaleString()}
-                </p>
-              )}
-            </div>
-          </article>
-        </aside>
       </div>
     </main>
   );

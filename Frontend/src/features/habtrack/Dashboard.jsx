@@ -1,20 +1,10 @@
 import TaskDetail from "./tasks/TaskDetail.jsx";
 import { useState, useEffect, useRef } from "react";
-import Ball from "../../shared/Ball.jsx";
 import { useApi } from "./api.js";
 import { Field, Group } from "../../shared/forms.jsx";
 import { Link, navigate } from "../../shared/nav.jsx";
+import { COLORS, label } from "./constants.js";
 
-// Category colors: the app palette plus a few neutrals (stored as #rrggbb).
-const COLORS = [
-  ["#dc1639", "Red"],
-  ["#000000", "Black"],
-  ["#ee7a8d", "Pink"],
-  ["#777777", "Gray"],
-  ["#1d4ed8", "Blue"],
-  ["#15803d", "Green"],
-];
-const label = (value) => value.replaceAll("_", " ");
 function Select({ name, values, value, all }) {
   return (
     <label>
@@ -40,6 +30,8 @@ export default function Dashboard({ token, logout, selectedId }) {
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
   const [editor, edit] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const deleteDialog = useRef(null);
   const api = useApi(token, logout);
   useEffect(() => {
     const controller = new AbortController();
@@ -76,7 +68,7 @@ export default function Dashboard({ token, logout, selectedId }) {
     setError("");
     try {
       await api(path, method, body);
-      if (method === "DELETE" && path.startsWith("tasks/") && location.pathname.replace(/\/$/, "") === "/dashboard/" + path) navigate("/dashboard");
+      if (method === "DELETE" && path.startsWith("tasks/") && location.pathname.replace(/\/$/, "") === "/dashboard/" + path) navigate("/dashboard/tasks");
       edit(null);
       refresh((v) => v + 1);
     } catch (e) {
@@ -127,8 +119,8 @@ export default function Dashboard({ token, logout, selectedId }) {
       )}
       <button
         onClick={() => {
-          if (confirm("Delete " + (row.title || row.name) + "?"))
-            change(kind + "/" + row.id, "DELETE");
+          setDeleteTarget({ kind, row });
+          deleteDialog.current.showModal();
         }}
       >
         Delete
@@ -154,9 +146,21 @@ export default function Dashboard({ token, logout, selectedId }) {
   const done = data?.summary.by_status.done || 0;
   return (
     <main>
+      <dialog ref={deleteDialog} className="delete-card" aria-labelledby="delete-title"
+        aria-describedby="delete-description" onClose={() => setDeleteTarget(null)}>
+        <h2 id="delete-title">Delete {deleteTarget?.kind === "categories" ? "category" : "task"}?</h2>
+        <p id="delete-description">“{deleteTarget?.row.title || deleteTarget?.row.name}” will be permanently deleted.</p>
+        <div className="delete-actions">
+          <button autoFocus onClick={() => deleteDialog.current.close()}>Cancel</button>
+          <button className="primary" onClick={() => {
+            deleteDialog.current.close();
+            change(deleteTarget.kind + "/" + deleteTarget.row.id, "DELETE");
+          }}>Delete</button>
+        </div>
+      </dialog>
       <div className="page-heading"><h1>
         HabTrack<span>.</span>
-      </h1><Ball /></div>
+      </h1></div>
       {loading && <p role="status">Updating workspace…</p>}
       {error && (
         <p role="alert">
