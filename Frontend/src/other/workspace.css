@@ -1,0 +1,113 @@
+.workspace {
+  max-width: 70rem;
+  margin: auto;
+  padding: 1.5rem;
+  font-family: Arial, sans-serif;
+}
+.workspace header,
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+.workspace header {
+  justify-content: space-between;
+  border-bottom: 1px solid #ddd;
+  padding-bottom: 1rem;
+}
+.workspace main {
+  margin: 3rem auto;
+}
+.workspace h1 {
+  font-size: clamp(3rem, 7vw, 6rem);
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.06em;
+}
+.workspace h1 span,
+.workspace [role="alert"] {
+  color: #dc1639;
+}
+.workspace h2,
+.workspace h3 {
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+}
+.workspace p,
+.controls {
+  margin-block: 1rem;
+}
+.workspace button,
+.workspace input,
+.workspace select,
+.workspace textarea {
+  border: 1px solid #aaa;
+  border-radius: 0.6rem;
+  padding: 0.55rem 0.8rem;
+}
+.workspace button,
+.workspace summary {
+  cursor: pointer;
+}
+.workspace button:hover,
+.workspace .primary,
+.signin section {
+  background: #dc1639;
+  color: white;
+}
+.workspace label {
+  display: block;
+  margin: 1rem 0;
+  text-transform: capitalize;
+}
+.workspace label :is(input:not([type="checkbox"]), select, textarea) {
+  display: block;
+  width: 100%;
+}
+.signin,
+.columns,
+.metrics {
+  display: grid;
+  gap: 1rem;
+}
+.signin section,
+.signin article,
+.panel,
+.metrics > div {
+  border: 1px solid #ddd;
+  border-radius: 1.2rem;
+  padding: clamp(1rem, 3vw, 2.4rem);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.signin section {
+  display: grid;
+  align-content: space-between;
+  gap: 3rem;
+}
+.metrics {
+  grid-template-columns: repeat(3, 1fr);
+  margin: 2rem 0;
+}
+.metrics > div {
+  background: black;
+  color: white;
+}
+.metrics strong {
+  display: block;
+  font-size: 2rem;
+}
+.panel article {
+  border-top: 1px solid #ddd;
+  padding-top: 1rem;
+}
+@media (min-width: 48rem) {
+  .columns {
+    grid-template-columns: 2fr 1fr;
+  }
+  .signin {
+    grid-template-columns: 1.1fr 1fr;
+  }
+}
