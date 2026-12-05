@@ -12,8 +12,7 @@ export function navigate(path) {
 export function Link({ href, ...props }) {
   function onClick(event) {
     const plain =
-      event.button === 0 &&
-      !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);
+      event.button === 0 && !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);
     if (event.defaultPrevented || !plain) return;
     event.preventDefault();
     navigate(href);

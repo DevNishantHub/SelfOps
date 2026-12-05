@@ -16,7 +16,10 @@ export default function Collapsible({ title, count, hint, defaultOpen = false, c
       >
         <svg
           viewBox="0 0 20 20"
-          className={"size-4 shrink-0 text-neutral-400 transition-transform duration-300 " + (open ? "rotate-90" : "")}
+          className={
+            "size-4 shrink-0 text-neutral-400 transition-transform duration-300 " +
+            (open ? "rotate-90" : "")
+          }
           fill="none"
           stroke="currentColor"
           strokeWidth="2"

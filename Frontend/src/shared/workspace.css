@@ -925,3 +925,26 @@ dialog.delete-card {
 .delete-actions { display: flex; justify-content: flex-end; gap: .65rem; }
 .delete-actions button { padding: .55rem 1rem; border: 1px solid #555; border-radius: .6rem; }
 .delete-actions .primary { color: white; background: #cc1039; border-color: #cc1039; }
+
+/* Earlier occurrences of a repeating task (Task details). */
+.occurrences {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.occurrences li {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.35rem 0;
+  border-bottom: 1px solid rgb(255 255 255 / 0.1);
+  font-size: 0.875rem;
+}
+.occurrences li[data-status="done"] span:last-child {
+  color: var(--muted);
+}
+.task-detail section[aria-label="Earlier occurrences"] {
+  margin-top: 1.25rem;
+}

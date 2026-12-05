@@ -13,7 +13,13 @@ import { COLORS, label } from "./constants.js";
 
 const greeting = () => {
   const hour = new Date().getHours();
-  return hour < 5 ? "Still up?" : hour < 12 ? "Good morning." : hour < 18 ? "Good afternoon." : "Good evening.";
+  return hour < 5
+    ? "Still up?"
+    : hour < 12
+      ? "Good morning."
+      : hour < 18
+        ? "Good afternoon."
+        : "Good evening.";
 };
 
 /**
@@ -34,7 +40,7 @@ export default function Overview({ token, logout }) {
     const get = (path) => api(path, "GET", undefined, controller.signal);
     setError("");
     get("summary")
-      .then(summary => {
+      .then((summary) => {
         if (!controller.signal.aborted) setData({ summary });
       })
       .catch((e) => {
@@ -94,19 +100,45 @@ export default function Overview({ token, logout }) {
 
           <div className="grid gap-4 sm:grid-cols-2">
             <ActionTile as={Link} href="/dashboard/tasks/new">
-              <ActionCard icon="plus" title="Add new task" text="Plan something for today, this week, or the long run." />
+              <ActionCard
+                icon="plus"
+                title="Add new task"
+                text="Plan something for today, this week, or the long run."
+              />
             </ActionTile>
             <ActionTile as="button" type="button" onClick={() => setModal(true)}>
-              <ActionCard icon="folder" title="Add new category" text="Group related tasks under a name like Work or Study." />
+              <ActionCard
+                icon="folder"
+                title="Add new category"
+                text="Group related tasks under a name like Work or Study."
+              />
             </ActionTile>
           </div>
 
-          <section aria-label="Your tasks" className="overflow-hidden rounded-2xl border border-neutral-700 bg-neutral-900 px-2 sm:px-4">
-            {[["daily", "Today"], ["weekly", "Weekly tasks"], ["long_term", "Long term tasks"]].map(([type, title]) => (
-              <Collapsible key={type} title={title} hint={type === "daily" ? "Daily tasks" : undefined}
-                count={data.summary.by_type[type] || 0} defaultOpen={type === "daily"}>
-                <GroupPage type={type} total={data.summary.by_type[type] || 0}
-                  api={api} version={version} busyId={busyId} onToggle={toggle} />
+          <section
+            aria-label="Your tasks"
+            className="overflow-hidden rounded-2xl border border-neutral-700 bg-neutral-900 px-2 sm:px-4"
+          >
+            {[
+              ["daily", "Today"],
+              ["weekly", "Weekly tasks"],
+              ["long_term", "Long term tasks"],
+            ].map(([type, title]) => (
+              <Collapsible
+                key={type}
+                title={title}
+                hint={type === "daily" ? "Daily tasks" : undefined}
+                count={data.summary.by_type[type] || 0}
+                defaultOpen={type === "daily"}
+              >
+                <GroupPage
+                  type={type}
+                  total={data.summary.by_type[type] || 0}
+                  api={api}
+                  version={version}
+                  busyId={busyId}
+                  onToggle={toggle}
+                />
               </Collapsible>
             ))}
           </section>
@@ -149,26 +181,52 @@ function GroupPage({ type, total, api, version, busyId, onToggle }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    api(`tasks?type=${type}&limit=${pageSize}&offset=${offset}`, "GET", undefined, controller.signal)
-      .then(tasks => {
+    api(
+      `tasks?type=${type}&limit=${pageSize}&offset=${offset}`,
+      "GET",
+      undefined,
+      controller.signal,
+    )
+      .then((tasks) => {
         if (!controller.signal.aborted) setResult({ page, tasks });
       })
-      .catch(error => {
+      .catch((error) => {
         if (!controller.signal.aborted) setResult({ page, error: error.message });
       });
     return () => controller.abort();
   }, [api, type, offset, page, version, retry]);
 
-  return <>
-    {result?.page !== page ? <p role="status">Loading tasks…</p>
-      : result.error ? <p role="alert">{result.error} <button onClick={() => setRetry(n => n + 1)}>Retry</button></p>
-      : <TaskList tasks={result.tasks} busyId={busyId} onToggle={onToggle} empty="No tasks in this group." />}
-    {pages > 1 && <nav className="controls" aria-label={label(type) + " task pages"}>
-      <button disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button>
-      <span aria-live="polite">Page {page} of {pages}</span>
-      <button disabled={page === pages} onClick={() => setPage(page + 1)}>Next</button>
-    </nav>}
-  </>;
+  return (
+    <>
+      {result?.page !== page ? (
+        <p role="status">Loading tasks…</p>
+      ) : result.error ? (
+        <p role="alert">
+          {result.error} <button onClick={() => setRetry((n) => n + 1)}>Retry</button>
+        </p>
+      ) : (
+        <TaskList
+          tasks={result.tasks}
+          busyId={busyId}
+          onToggle={onToggle}
+          empty="No tasks in this group."
+        />
+      )}
+      {pages > 1 && (
+        <nav className="controls" aria-label={label(type) + " task pages"}>
+          <button disabled={page === 1} onClick={() => setPage(page - 1)}>
+            Previous
+          </button>
+          <span aria-live="polite">
+            Page {page} of {pages}
+          </span>
+          <button disabled={page === pages} onClick={() => setPage(page + 1)}>
+            Next
+          </button>
+        </nav>
+      )}
+    </>
+  );
 }
 
 /** Turns the API summary into the numbers shown on the dashboard. */
@@ -265,7 +323,10 @@ function ActionCard({ icon, title, text }) {
         <span className="block text-lg font-semibold tracking-tight">{title}</span>
         <span className="mt-0.5 block text-sm text-neutral-400">{text}</span>
       </span>
-      <Icon name="arrow" className="ml-auto size-5 shrink-0 self-center text-neutral-600 transition-all group-hover:translate-x-1 group-hover:text-white" />
+      <Icon
+        name="arrow"
+        className="ml-auto size-5 shrink-0 self-center text-neutral-600 transition-all group-hover:translate-x-1 group-hover:text-white"
+      />
     </span>
   );
 }
@@ -276,7 +337,10 @@ function TaskList({ tasks, busyId, onToggle, empty }) {
     return (
       <p className="px-3 py-4 text-sm text-neutral-500">
         {empty}{" "}
-        <Link href="/dashboard/tasks/new" className="font-semibold text-white underline underline-offset-4">
+        <Link
+          href="/dashboard/tasks/new"
+          className="font-semibold text-white underline underline-offset-4"
+        >
           Add one
         </Link>
       </p>
@@ -313,7 +377,12 @@ function TaskRow({ task, busy, onToggle }) {
         <Icon name="check" className="size-3.5" />
       </button>
       <Link href={"/dashboard/tasks/" + task.id} className="min-w-0 flex-1">
-        <span className={"block truncate font-medium " + (done ? "text-neutral-500 line-through decoration-candy" : "")}>
+        <span
+          className={
+            "block truncate font-medium " +
+            (done ? "text-neutral-500 line-through decoration-candy" : "")
+          }
+        >
           {task.title}
         </span>
         <span className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-neutral-500">
@@ -325,7 +394,10 @@ function TaskRow({ task, busy, onToggle }) {
           {task.deadline && (
             <span className={task.is_overdue ? "font-semibold text-candy" : ""}>
               {task.is_overdue ? "Overdue · " : "Due · "}
-              {new Date(task.deadline).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}
+              {new Date(task.deadline).toLocaleString([], {
+                dateStyle: "medium",
+                timeStyle: "short",
+              })}
             </span>
           )}
         </span>
@@ -405,7 +477,13 @@ function CategoryModal({ open, onClose, api, onCreated }) {
           <div className="choices colors">
             {[["", "None"], ...COLORS].map(([value, colorName]) => (
               <label key={value} className="choice swatch-choice">
-                <input type="radio" name="color" value={value} checked={color === value} onChange={() => setColor(value)} />
+                <input
+                  type="radio"
+                  name="color"
+                  value={value}
+                  checked={color === value}
+                  onChange={() => setColor(value)}
+                />
                 <span title={colorName}>
                   <i className="swatch" style={{ background: value || "transparent" }} />
                   <b>{colorName}</b>

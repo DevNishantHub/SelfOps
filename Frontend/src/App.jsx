@@ -1,0 +1,91 @@
+import { useEffect } from "react";
+import Login from "./features/auth/Login.jsx";
+import { useSession } from "./features/auth/useSession.js";
+import Calendar from "./features/habtrack/calendar/Calendar.jsx";
+import AppShell from "./features/habtrack/layout/AppShell.jsx";
+import DashboardPage from "./features/habtrack/overview/DashboardPage.jsx";
+import TaskForm from "./features/habtrack/tasks/TaskForm.jsx";
+import TasksPage from "./features/habtrack/tasks/TasksPage.jsx";
+import HomePage from "./pages/home/HomePage.jsx";
+import NotFound from "./pages/NotFound.jsx";
+import ErrorBoundary from "./shared/ErrorBoundary.jsx";
+import { matchRoute, navigate, useDocumentTitle, useLocation } from "./shared/router.jsx";
+import "./shared/workspace.css";
+
+const TITLES = {
+  home: "",
+  login: "Sign in",
+  dashboard: "Dashboard",
+  tasks: "Tasks",
+  "task-new": "New task",
+  "task-edit": "Edit task",
+  calendar: "Calendar",
+  "not-found": "Page not found",
+};
+
+/** The page for a signed-in route. */
+function AppPage({ route, token, signOut, search }) {
+  switch (route.name) {
+    case "dashboard":
+      return <DashboardPage token={token} signOut={signOut} />;
+    case "calendar":
+      return <Calendar token={token} signOut={signOut} />;
+    case "tasks":
+      return <TasksPage token={token} signOut={signOut} selectedId={route.params.id} />;
+    case "task-new":
+    case "task-edit":
+      // Keyed so opening another task (or ?date=) starts with a fresh form.
+      return (
+        <TaskForm
+          key={route.name + route.params.id + search}
+          token={token}
+          signOut={signOut}
+          id={route.params.id}
+        />
+      );
+    default:
+      return <NotFound inApp />;
+  }
+}
+
+export default function App() {
+  const { pathname, search } = useLocation();
+  const route = matchRoute(pathname);
+  const { session, message, signIn, signOut } = useSession();
+  useDocumentTitle(TITLES[route.name]);
+
+  // Signed out -> /login. Signed in -> away from /login.
+  const redirect =
+    route.private && !session ? "/login" : route.name === "login" && session ? "/dashboard" : null;
+  useEffect(() => {
+    if (redirect) navigate(redirect, { replace: true });
+  }, [redirect]);
+  if (redirect) return null;
+
+  let page;
+  if (route.name === "home") {
+    page = <HomePage />;
+  } else if (route.name === "login") {
+    page = (
+      <div className="workspace">
+        <header>
+          <a href="/">
+            <img src="/selfops-logo.svg" width="145" alt="SelfOps home" />
+          </a>
+        </header>
+        <Login onLogin={signIn} message={message} />
+      </div>
+    );
+  } else if (route.private) {
+    page = (
+      <div className="workspace app">
+        <AppShell path={pathname} signOut={signOut}>
+          <AppPage route={route} token={session.access_token} signOut={signOut} search={search} />
+        </AppShell>
+      </div>
+    );
+  } else {
+    page = <NotFound />;
+  }
+  return <ErrorBoundary resetKey={pathname}>{page}</ErrorBoundary>;
+}
