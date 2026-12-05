@@ -29,7 +29,7 @@ func NewPostgresStore(db *sql.DB) *PostgresStore { return &PostgresStore{db: db}
 // fetches the category name so tasks come back self-contained.
 const taskSelect = `
 SELECT t.id, t.title, t.description, t.type, t.status, t.category_id, c.name,
-       t.created_at, t.updated_at, t.deadline, t.completed_at
+       t.created_at, t.updated_at, t.deadline, t.completed_at, t.repeat_timezone
 FROM habtrack_tasks t
 LEFT JOIN habtrack_categories c ON c.id = t.category_id`
 
@@ -40,7 +40,7 @@ type rowScanner interface{ Scan(dest ...any) error }
 func scanTask(r rowScanner) (Task, error) {
 	var t Task
 	err := r.Scan(&t.ID, &t.Title, &t.Description, &t.Type, &t.Status, &t.CategoryID,
-		&t.CategoryName, &t.CreatedAt, &t.UpdatedAt, &t.Deadline, &t.CompletedAt)
+		&t.CategoryName, &t.CreatedAt, &t.UpdatedAt, &t.Deadline, &t.CompletedAt, &t.RepeatZone)
 	return t, err
 }
 
@@ -70,10 +70,10 @@ func mapError(err error) error {
 func (s *PostgresStore) CreateTask(ctx context.Context, in CreateTaskInput) (Task, error) {
 	var id int64
 	err := s.db.QueryRowContext(ctx, `
-		INSERT INTO habtrack_tasks (title, description, type, status, category_id, deadline, completed_at)
-		VALUES ($1, $2, $3, $4, $5, $6, CASE WHEN $4 = 'done' THEN now() END)
+		INSERT INTO habtrack_tasks (title, description, type, status, category_id, deadline, completed_at, repeat_timezone)
+		VALUES ($1, $2, $3, $4, $5, $6, CASE WHEN $4 = 'done' THEN now() END, $7)
 		RETURNING id`,
-		in.Title, in.Description, in.Type, in.Status, in.CategoryID, in.Deadline).Scan(&id)
+		in.Title, in.Description, in.Type, in.Status, in.CategoryID, in.Deadline, in.RepeatZone).Scan(&id)
 	if err != nil {
 		return Task{}, mapError(err)
 	}
@@ -92,6 +92,9 @@ func (s *PostgresStore) GetTask(ctx context.Context, id int64) (Task, error) {
 // ListTasks returns tasks matching the filter. Order: tasks with the nearest
 // deadline first, tasks without a deadline last, newest first as a tie-breaker.
 func (s *PostgresStore) ListTasks(ctx context.Context, f TaskFilter) ([]Task, error) {
+	if err := s.advanceRepeats(ctx, time.Now()); err != nil {
+		return nil, err
+	}
 	var (
 		where []string
 		args  []any
@@ -171,9 +174,9 @@ func (s *PostgresStore) PatchTask(ctx context.Context, id int64, in UpdateTaskIn
 	res, err := tx.ExecContext(ctx, `
 		UPDATE habtrack_tasks
 		SET title = $2, description = $3, type = $4, status = $5, category_id = $6,
-		    deadline = $7, completed_at = $8, updated_at = now()
+		    deadline = $7, completed_at = $8, repeat_timezone = $9, updated_at = now()
 		WHERE id = $1`,
-		t.ID, t.Title, t.Description, t.Type, t.Status, t.CategoryID, t.Deadline, t.CompletedAt)
+		t.ID, t.Title, t.Description, t.Type, t.Status, t.CategoryID, t.Deadline, t.CompletedAt, t.RepeatZone)
 	if err != nil {
 		return Task{}, mapError(err)
 	}
@@ -202,6 +205,9 @@ func (s *PostgresStore) DeleteTask(ctx context.Context, id int64) error {
 // Summary counts tasks by status and by type, plus how many are overdue.
 // Every status and type appears in the result, with 0 when none match.
 func (s *PostgresStore) Summary(ctx context.Context, now time.Time) (Summary, error) {
+	if err := s.advanceRepeats(ctx, now); err != nil {
+		return Summary{}, err
+	}
 	sum := Summary{ByStatus: map[Status]int{}, ByType: map[TaskType]int{}}
 	for _, st := range AllStatuses {
 		sum.ByStatus[st] = 0
@@ -309,4 +315,31 @@ func (s *PostgresStore) DeleteCategory(ctx context.Context, id int64) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+// Lock the current occurrence before advancing it. The statement atomically moves
+// the repeat setting to the latest occurrence, keeping historical rows intact.
+func (s *PostgresStore) advanceRepeats(ctx context.Context, now time.Time) error {
+	_, err := s.db.ExecContext(ctx, `
+ WITH due AS MATERIALIZED (
+   SELECT *, deadline AT TIME ZONE NULLIF(repeat_timezone,'') AS local_due,
+          ($1::timestamptz AT TIME ZONE NULLIF(repeat_timezone,''))::date AS today,
+          CASE type WHEN 'weekly' THEN 7 ELSE 1 END AS days
+   FROM habtrack_tasks
+   WHERE repeat_timezone <> '' AND
+     (deadline AT TIME ZONE NULLIF(repeat_timezone,''))::date +
+       CASE type WHEN 'weekly' THEN 7 ELSE 1 END <=
+       ($1::timestamptz AT TIME ZONE NULLIF(repeat_timezone,''))::date
+   ORDER BY id FOR UPDATE
+ ), retired AS (
+   UPDATE habtrack_tasks t SET repeat_timezone='', updated_at=now()
+   FROM due WHERE t.id=due.id RETURNING t.id
+ )
+ INSERT INTO habtrack_tasks(title,description,type,category_id,deadline,repeat_timezone)
+ SELECT d.title,d.description,d.type,d.category_id,
+        (d.local_due + n * interval '1 day') AT TIME ZONE d.repeat_timezone,
+        CASE WHEN n+d.days > d.today-d.local_due::date THEN d.repeat_timezone ELSE '' END
+ FROM due d JOIN retired USING(id)
+ CROSS JOIN LATERAL generate_series(d.days,d.today-d.local_due::date,d.days) n`, now)
+	return err
 }

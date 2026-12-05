@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	_ "time/tzdata"
 )
 
 // TaskType says how often / how long a task lives.
@@ -99,6 +100,7 @@ type Category struct {
 // Task is one thing to do. CategoryName is filled from the category table so
 // the frontend does not need a second request. IsOverdue is computed, not stored.
 type Task struct {
+	RepeatZone   string     `json:"repeat_timezone,omitempty"`
 	ID           int64      `json:"id"`
 	Title        string     `json:"title"`
 	Description  string     `json:"description"`
@@ -154,6 +156,7 @@ func (o *Optional[T]) UnmarshalJSON(data []byte) error {
 
 // CreateTaskInput is the body of POST /habtrack/tasks.
 type CreateTaskInput struct {
+	RepeatZone  string     `json:"repeat_timezone,omitempty"`
 	Title       string     `json:"title"`
 	Description string     `json:"description"`
 	Type        TaskType   `json:"type"`
@@ -190,12 +193,35 @@ func (in *CreateTaskInput) Validate(now time.Time) error {
 	if in.Deadline != nil && in.Deadline.Before(now) {
 		return invalid("deadline cannot be in the past")
 	}
-	return nil
+	var err error
+	in.Deadline, err = repeatDeadline(in.RepeatZone, in.Type, in.Deadline, now)
+	return err
+}
+
+// A nonempty IANA timezone enables repetition in local calendar days.
+func repeatDeadline(zone string, typ TaskType, deadline *time.Time, now time.Time) (*time.Time, error) {
+	if zone == "" {
+		return deadline, nil
+	}
+	if typ != TypeDaily && typ != TypeWeekly {
+		return nil, invalid("only daily or weekly tasks can repeat")
+	}
+	loc, err := time.LoadLocation(zone)
+	if err != nil || zone == "Local" {
+		return nil, invalid("invalid repeat timezone")
+	}
+	if deadline == nil {
+		local := now.In(loc)
+		end := time.Date(local.Year(), local.Month(), local.Day()+1, 0, 0, 0, 0, loc).Add(-time.Second)
+		return &end, nil
+	}
+	return deadline, nil
 }
 
 // UpdateTaskInput is the body of PATCH /habtrack/tasks/{id}. Only fields that
 // are present in the JSON are changed.
 type UpdateTaskInput struct {
+	RepeatZone  *string             `json:"repeat_timezone,omitempty"`
 	Title       *string             `json:"title"`
 	Description *string             `json:"description"`
 	Type        *TaskType           `json:"type"`
@@ -244,7 +270,12 @@ func (in UpdateTaskInput) Apply(task Task, now time.Time) (Task, error) {
 	if task.Type == TypeLongTerm && task.Deadline == nil {
 		return task, invalid("deadline is required for long_term tasks")
 	}
-	return task, nil
+	if in.RepeatZone != nil {
+		task.RepeatZone = *in.RepeatZone
+	}
+	var err error
+	task.Deadline, err = repeatDeadline(task.RepeatZone, task.Type, task.Deadline, now)
+	return task, err
 }
 
 // setStatus changes the status and keeps completed_at honest: stamped when the

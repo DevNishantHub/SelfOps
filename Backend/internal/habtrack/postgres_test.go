@@ -26,6 +26,13 @@ import (
 // Each test owns a fresh schema.
 func newTestServer(t *testing.T) http.Handler {
 	t.Helper()
+	mux := http.NewServeMux()
+	NewHandler(newTestStore(t)).Register(mux)
+	return mux
+}
+
+func newTestStore(t *testing.T) *PostgresStore {
+	t.Helper()
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
 		t.Skip("TEST_DATABASE_URL not set; skipping PostgreSQL tests")
@@ -59,9 +66,7 @@ func newTestServer(t *testing.T) http.Handler {
 	if err := database.Migrate(ctx, db, migrations.Files); err != nil {
 		t.Fatal(err)
 	}
-	mux := http.NewServeMux()
-	NewHandler(NewPostgresStore(db)).Register(mux)
-	return mux
+	return NewPostgresStore(db)
 }
 
 // call sends one request to the API and returns the status and decoded JSON body.
@@ -212,5 +217,48 @@ func TestListFiltersAndSummary(t *testing.T) {
 
 	if code, opts := call(t, h, "GET", "/habtrack/options", ""); code != 200 || len(opts["statuses"].([]any)) != 5 {
 		t.Fatalf("options = %d %v", code, opts)
+	}
+}
+
+func TestTaskPagesRespectTypeAndOffset(t *testing.T) {
+	h := newTestServer(t)
+	for _, typ := range []string{"daily", "weekly", "daily", "daily"} {
+		code, _ := call(t, h, "POST", "/habtrack/tasks", `{"title":"Task","type":"`+typ+`"}`)
+		if code != 201 {
+			t.Fatalf("create returned %d", code)
+		}
+	}
+	const path = "/habtrack/tasks?type=daily&limit=2&offset="
+	first := callList(t, h, path+"0")
+	last := callList(t, h, path+"2")
+	if len(first) != 2 || len(last) != 1 || len(callList(t, h, path+"4")) != 0 {
+		t.Fatal("unexpected filtered page sizes")
+	}
+	seen := map[any]bool{}
+	for _, task := range append(first, last...) {
+		if task["type"] != "daily" || seen[task["id"]] {
+			t.Fatalf("unexpected task on page: %v", task)
+		}
+		seen[task["id"]] = true
+	}
+}
+
+func TestDailyRepeatAcrossDST(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	_, err := store.db.Exec("INSERT INTO habtrack_tasks(title,type,deadline,repeat_timezone) VALUES ('Morning walk','daily','2026-03-07 14:00Z','America/New_York')")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 3, 9, 12, 0, 0, 0, time.UTC)
+	for i := 0; i < 2; i++ {
+		if err := store.advanceRepeats(ctx, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var total, active, onTime int
+	err = store.db.QueryRow("SELECT count(*), count(*) FILTER (WHERE repeat_timezone <> ''), count(*) FILTER (WHERE deadline = '2026-03-09 13:00Z') FROM habtrack_tasks").Scan(&total, &active, &onTime)
+	if err != nil || total != 3 || active != 1 || onTime != 1 {
+		t.Fatalf("total=%d active=%d onTime=%d error=%v", total, active, onTime, err)
 	}
 }
