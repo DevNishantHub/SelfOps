@@ -376,6 +376,20 @@ func validateName(name string) error {
 	return nil
 }
 
+// NewCategory trims and validates the name and color of a category about to be
+// created. It lets other packages (such as the chat agent) apply the same rules
+// as POST /habtrack/categories.
+func NewCategory(name string, color *string) (string, *string, error) {
+	name = strings.TrimSpace(name)
+	if err := validateName(name); err != nil {
+		return "", nil, err
+	}
+	if err := validateColor(color); err != nil {
+		return "", nil, err
+	}
+	return name, color, nil
+}
+
 // validateColor checks an optional "#RRGGBB" color.
 func validateColor(c *string) error {
 	if c != nil && !colorPattern.MatchString(*c) {

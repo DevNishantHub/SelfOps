@@ -19,12 +19,17 @@ import (
 	"github.com/joho/godotenv"
 
 	"github.com/DevNishantHub/SelfOps/Backend/internal/auth"
+	"github.com/DevNishantHub/SelfOps/Backend/internal/chat"
 	"github.com/DevNishantHub/SelfOps/Backend/internal/database"
 	"github.com/DevNishantHub/SelfOps/Backend/internal/habtrack"
 	"github.com/DevNishantHub/SelfOps/Backend/internal/health"
 	"github.com/DevNishantHub/SelfOps/Backend/internal/httpx"
 	"github.com/DevNishantHub/SelfOps/Backend/migrations"
 )
+
+// defaultGeminiModel is a free-tier model; change it with GEMINI_MODEL when
+// Google retires it (see https://ai.google.dev/gemini-api/docs/models).
+const defaultGeminiModel = "gemini-3.5-flash-lite"
 
 func main() {
 	if err := run(); err != nil {
@@ -75,9 +80,11 @@ func run() error {
 	if databaseURL == "" {
 		log.Print("DATABASE_URL is unset; database readiness will report unavailable")
 		mux.HandleFunc("GET /health/ready", health.Ready(nil))
-		mux.HandleFunc("/habtrack/", func(w http.ResponseWriter, r *http.Request) {
+		unavailable := func(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "database unavailable", http.StatusServiceUnavailable)
-		})
+		}
+		mux.HandleFunc("/habtrack/", unavailable)
+		mux.HandleFunc("/chat/", unavailable)
 	} else {
 		db, err := sql.Open("pgx", databaseURL)
 		if err != nil {
@@ -105,6 +112,22 @@ func run() error {
 		private := http.NewServeMux()
 		habtrack.NewHandler(store).Register(private)
 		mux.Handle("/habtrack/", login.Protect(private))
+
+		// Chat agent: needs a Gemini API key; without one, /chat/status says it is off.
+		chatHandler := &chat.Handler{Model: env("GEMINI_MODEL", defaultGeminiModel)}
+		if key := env("GEMINI_API_KEY", ""); key != "" {
+			chatHandler.Agent = &chat.Agent{
+				Client: &chat.Client{APIKey: key, Model: chatHandler.Model},
+				Store:  store,
+			}
+		} else {
+			log.Print("GEMINI_API_KEY is unset; the chat agent is disabled")
+		}
+		chatMux := http.NewServeMux()
+		chatHandler.Register(chatMux)
+		chatLimiter := httpx.NewLimiter(12, time.Minute) // keeps the free Gemini quota from being burned
+		chatLimiter.TrustProxy = limiter.TrustProxy
+		mux.Handle("/chat/", login.Protect(chatLimiter.Middleware(chatMux)))
 	}
 
 	if dir := env("STATIC_DIR", ""); dir != "" {

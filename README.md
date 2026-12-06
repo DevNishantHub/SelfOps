@@ -111,6 +111,18 @@ curl -H "Authorization: Bearer $ACCESS_TOKEN" -X POST localhost:8080/habtrack/ta
   -d "{\"title\":\"Read 20 pages\",\"type\":\"daily\",\"deadline\":\"$(date -u -d '+1 day' +%FT%TZ)\"}"
 ```
 
+## Chat Agent
+
+The **Chat Agent** page (`/dashboard/chat`) lets you manage tasks in plain language: "add a daily task to read 20 pages, repeat every day", "what is overdue?", "mark the thesis task as started". The API runs the conversation with Google Gemini and applies the changes itself through the same rules as the task forms.
+
+1. Create a free key at <https://aistudio.google.com/apikey>.
+2. Put it in `Backend/.env` as `GEMINI_API_KEY=...` and restart the API. The key stays on the server; the browser never sees it.
+3. Optional: `GEMINI_MODEL` (default `gemini-3.5-flash-lite`). Google retires models from time to time; if chat starts failing with "rejected the request", check the current free models at <https://ai.google.dev/gemini-api/docs/models> and set this.
+
+What the agent can do: create, edit and finish tasks (type, status, category, deadline, repeat), create categories, and look up tasks and totals. It cannot delete anything. Endpoints (behind sign-in): `GET /chat/status`, `POST /chat/messages`. Nothing is stored on the server; the page keeps the conversation in `sessionStorage` until the tab closes.
+
+Privacy and limits: your messages and the task details the model reads are sent to Google. Free-tier prompts may be used by Google to improve its products (check the current Gemini API terms before putting sensitive data in). The free tier allows only a few requests per minute, so the API answers 429 "busy" when Google does, and limits each signed-in client to 12 chat messages a minute.
+
 ## Database migrations
 
 SQL files in `Backend/migrations` are applied in name order on start-up, each in its own transaction and recorded in `schema_migrations`, with a lock so two API instances starting together do not collide. Migrations are **forward-only**: add a new numbered file instead of editing a released one. Migration `0003` also hides history rows left behind by the old repeat behaviour (nothing is deleted).
