@@ -97,13 +97,9 @@ export default function AppShell({ path, signOut, children }) {
             const inner = (
               <>
                 <Icon name={item.icon} className="size-5 shrink-0" />
-                <span className={wide ? "whitespace-nowrap" : "sr-only"}>
-                  {item.label}
-                </span>
+                <span className={wide ? "whitespace-nowrap" : "sr-only"}>{item.label}</span>
                 {item.soon && wide && (
-                  <span
-                    className="ml-auto rounded-full bg-white/10 px-2 py-0.5 text-[0.65rem] font-semibold uppercase tracking-wide"
-                  >
+                  <span className="ml-auto rounded-full bg-white/10 px-2 py-0.5 text-[0.65rem] font-semibold uppercase tracking-wide">
                     Soon
                   </span>
                 )}
