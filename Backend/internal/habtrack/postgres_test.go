@@ -286,6 +286,25 @@ func TestDailyRepeatAcrossDST(t *testing.T) {
 	}
 }
 
+func TestDailyRepeatWithCalcuttaAlias(t *testing.T) {
+	store := newTestStore(t)
+	_, err := store.db.Exec(`
+		INSERT INTO habtrack_tasks (title, type, deadline, repeat_timezone)
+		VALUES ('Morning walk', 'daily', '2026-12-05 03:30Z', 'Asia/Calcutta')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// It is already December 6 in Kolkata, but still December 5 in UTC.
+	now := time.Date(2026, 12, 5, 20, 0, 0, 0, time.UTC)
+	if err := store.AdvanceRepeats(context.Background(), now); err != nil {
+		t.Fatal(err)
+	}
+	if n := countTasks(t, store, "repeat_timezone = 'Asia/Calcutta' AND superseded_at IS NULL AND deadline = '2026-12-06 03:30Z'"); n != 1 {
+		t.Fatalf("active occurrence at 09:00 local time = %d, want 1", n)
+	}
+}
+
 func TestLongAbsenceCreatesOneOccurrence(t *testing.T) {
 	store := newTestStore(t)
 	ctx := context.Background()

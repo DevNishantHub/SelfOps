@@ -361,18 +361,27 @@ func (s *PostgresStore) AdvanceRepeats(ctx context.Context, now time.Time) error
 	return err
 }
 
+// Go accepts Asia/Calcutta, but PostgreSQL installations can omit this alias.
+// Use Asia/Kolkata for date arithmetic while preserving the configured name.
 const advanceRepeatsSQL = `
 WITH due AS MATERIALIZED (
   SELECT t.id, t.title, t.description, t.type, t.category_id, t.repeat_timezone,
+         z.calc_timezone,
          COALESCE(t.series_id, t.id) AS series_id,
-         t.deadline AT TIME ZONE NULLIF(t.repeat_timezone, '') AS local_due,
+         t.deadline AT TIME ZONE z.calc_timezone AS local_due,
          CASE t.type WHEN 'weekly' THEN 7 ELSE 1 END AS step,
-         ($1::timestamptz AT TIME ZONE NULLIF(t.repeat_timezone, ''))::date
-           - (t.deadline AT TIME ZONE NULLIF(t.repeat_timezone, ''))::date AS gap
+         ($1::timestamptz AT TIME ZONE z.calc_timezone)::date
+           - (t.deadline AT TIME ZONE z.calc_timezone)::date AS gap
   FROM habtrack_tasks t
+  CROSS JOIN LATERAL (
+    SELECT CASE t.repeat_timezone
+      WHEN 'Asia/Calcutta' THEN 'Asia/Kolkata'
+      ELSE NULLIF(t.repeat_timezone, '')
+    END AS calc_timezone
+  ) z
   WHERE t.repeat_timezone <> '' AND t.superseded_at IS NULL
-    AND ($1::timestamptz AT TIME ZONE NULLIF(t.repeat_timezone, ''))::date
-        - (t.deadline AT TIME ZONE NULLIF(t.repeat_timezone, ''))::date
+    AND ($1::timestamptz AT TIME ZONE z.calc_timezone)::date
+        - (t.deadline AT TIME ZONE z.calc_timezone)::date
         >= CASE t.type WHEN 'weekly' THEN 7 ELSE 1 END
   ORDER BY t.id
   FOR UPDATE OF t
@@ -384,7 +393,7 @@ WITH due AS MATERIALIZED (
 )
 INSERT INTO habtrack_tasks (title, description, type, category_id, deadline, repeat_timezone, series_id)
 SELECT d.title, d.description, d.type, d.category_id,
-       (d.local_due + (d.gap / d.step * d.step) * interval '1 day') AT TIME ZONE d.repeat_timezone,
+       (d.local_due + (d.gap / d.step * d.step) * interval '1 day') AT TIME ZONE d.calc_timezone,
        d.repeat_timezone, d.series_id
 FROM due d JOIN retired r USING (id)`
 
