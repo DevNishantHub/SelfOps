@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import Login from "./features/auth/Login.jsx";
 import { useSession } from "./features/auth/useSession.js";
+import ChatPage from "./features/chat/ChatPage.jsx";
 import Calendar from "./features/habtrack/calendar/Calendar.jsx";
 import AppShell from "./features/habtrack/layout/AppShell.jsx";
 import DashboardPage from "./features/habtrack/overview/DashboardPage.jsx";
@@ -20,6 +21,7 @@ const TITLES = {
   "task-new": "New task",
   "task-edit": "Edit task",
   calendar: "Calendar",
+  chat: "Chat Agent",
   "not-found": "Page not found",
 };
 
@@ -30,6 +32,8 @@ function AppPage({ route, token, signOut, search }) {
       return <DashboardPage token={token} signOut={signOut} />;
     case "calendar":
       return <Calendar token={token} signOut={signOut} />;
+    case "chat":
+      return <ChatPage token={token} signOut={signOut} />;
     case "tasks":
       return <TasksPage token={token} signOut={signOut} selectedId={route.params.id} />;
     case "task-new":

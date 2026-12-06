@@ -82,6 +82,7 @@ export function matchRoute(pathname) {
     "/login": open("login"),
     "/dashboard": app("dashboard"),
     "/dashboard/calendar": app("calendar"),
+    "/dashboard/chat": app("chat"),
     "/dashboard/tasks": app("tasks"),
     "/dashboard/tasks/new": app("task-new"),
   };

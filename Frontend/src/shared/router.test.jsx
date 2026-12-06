@@ -19,6 +19,9 @@ describe("matchRoute", () => {
       params: { id: "12" },
     });
   });
+  it("knows the chat page", () => {
+    expect(matchRoute("/dashboard/chat")).toMatchObject({ name: "chat", private: true });
+  });
   it("sends unknown paths to not-found, keeping the shell only inside /dashboard", () => {
     expect(matchRoute("/nope")).toMatchObject({ name: "not-found", private: false });
     expect(matchRoute("/dashboard/nope")).toMatchObject({ name: "not-found", private: true });

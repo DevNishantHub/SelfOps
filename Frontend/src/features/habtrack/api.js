@@ -4,7 +4,8 @@ import { useCallback, useMemo } from "react";
 export const SIGNED_OUT = "SignedOut";
 
 /**
- * Returns api(path, method?, body?, signal?) for the HabTrack API, with a
+ * Returns api(path, method?, body?, signal?) for the HabTrack API (a path that
+ * starts with "/" is used as is, e.g. "/chat/messages"), with a
  * paged(path, signal) helper that also returns the total match count.
  *
  * It sends the access token, signs the user out on 401, and throws an Error
@@ -16,7 +17,7 @@ export function useApi(token, logout) {
     async (path, method = "GET", body, signal) => {
       let res;
       try {
-        res = await fetch("/habtrack/" + path, {
+        res = await fetch(path.startsWith("/") ? path : "/habtrack/" + path, {
           method,
           signal,
           headers: {

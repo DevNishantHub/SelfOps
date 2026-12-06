@@ -1,0 +1,68 @@
+.chat-markdown {
+  overflow-wrap: anywhere;
+}
+
+.chat-markdown > * + * {
+  margin-top: 0.75rem;
+}
+
+.chat-markdown :is(h1, h2, h3, h4, h5, h6) {
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.chat-markdown :is(h1, h2) {
+  font-size: 1.125rem;
+}
+
+.chat-markdown ul {
+  list-style: disc;
+}
+
+.chat-markdown ol {
+  list-style: decimal;
+}
+
+.chat-markdown :is(ul, ol) {
+  padding-inline-start: 1.5rem;
+}
+
+.chat-markdown li + li {
+  margin-top: 0.25rem;
+}
+
+.chat-markdown a[href] {
+  color: #fda4af;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.chat-markdown :is(pre, :not(pre) > code) {
+  border-radius: 0.35rem;
+  background: #0a0a0a;
+}
+
+.chat-markdown pre {
+  overflow-x: auto;
+  padding: 0.75rem;
+}
+
+.chat-markdown :not(pre) > code {
+  padding: 0.1em 0.3em;
+}
+
+.chat-markdown blockquote {
+  border-inline-start: 2px solid #737373;
+  padding-inline-start: 0.75rem;
+  color: #d4d4d4;
+}
+
+.chat-markdown :is(th, td) {
+  border: 1px solid #525252;
+  padding: 0.35rem 0.6rem;
+}
+
+.chat-markdown th {
+  background: #262626;
+}
