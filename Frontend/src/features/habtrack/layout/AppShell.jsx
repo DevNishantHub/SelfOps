@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { motion } from "motion/react";
 import Icon from "../../../shared/ui/Icon.jsx";
+import GradientBackground from "../../../shared/ui/GradientBackground.jsx";
 import MovingBorder from "../../../shared/ui/MovingBorder.jsx";
 import { Link } from "../../../shared/router.jsx";
 import { cn } from "../../../shared/ui/cn.js";
@@ -11,7 +12,7 @@ const NAV = [
   { label: "Tasks", href: "/dashboard/tasks", icon: "tasks" },
   { label: "Calendar", icon: "calendar", href: "/dashboard/calendar" },
   { label: "FinTrack", icon: "wallet", soon: true },
-  { label: "Chat Agent", icon: "chat", soon: true },
+  { label: "Chat Agent", icon: "chat", href: "/dashboard/chat" },
 ];
 
 const today = new Date().toLocaleDateString(undefined, {
@@ -36,7 +37,8 @@ export default function AppShell({ path, signOut, children }) {
     item.exact ? path.replace(/\/$/, "") === item.href : path.startsWith(item.href);
 
   return (
-    <div className="app workspace-grid relative min-h-screen bg-black text-white">
+    <div className="app workspace-grid relative min-h-screen text-neutral-900">
+      <GradientBackground />
       <div className="fixed inset-x-0 top-0 z-40 flex h-16 items-center gap-3 border-b border-white/10 bg-black px-4 backdrop-blur-xl sm:px-6">
         <button
           type="button"
@@ -80,8 +82,8 @@ export default function AppShell({ path, signOut, children }) {
       <motion.aside
         aria-label="Main navigation"
         className={cn(
-          "fixed bottom-0 left-0 top-16 z-30 overflow-hidden border-r border-white/10 bg-black transition-transform duration-300 md:translate-x-0",
-          drawer ? "translate-x-0" : "-translate-x-full",
+          "fixed left-3 top-[calc(50dvh+2rem)] z-30 max-h-[calc(100dvh-5.5rem)] -translate-y-1/2 overflow-x-hidden overflow-y-auto rounded-2xl bg-neutral-950/65 text-white shadow-md transition-transform duration-300 md:visible md:translate-x-0",
+          drawer ? "visible translate-x-0" : "invisible -translate-x-[calc(100%+1rem)]",
         )}
         animate={{ width: wide ? 248 : 76 }}
         transition={{ type: "spring", stiffness: 420, damping: 38 }}
@@ -90,25 +92,17 @@ export default function AppShell({ path, signOut, children }) {
         onFocus={() => setHovered(true)}
         onBlur={(event) => !event.currentTarget.contains(event.relatedTarget) && setHovered(false)}
       >
-        <nav className="flex flex-col gap-1 p-3">
+        <nav className="flex flex-col gap-4 p-3" data-collapsed={!wide}>
           {NAV.map((item) => {
             const inner = (
               <>
                 <Icon name={item.icon} className="size-5 shrink-0" />
-                <span
-                  className={cn(
-                    "whitespace-nowrap transition-opacity duration-200",
-                    wide ? "opacity-100" : "opacity-0",
-                  )}
-                >
+                <span className={wide ? "whitespace-nowrap" : "sr-only"}>
                   {item.label}
                 </span>
-                {item.soon && (
+                {item.soon && wide && (
                   <span
-                    className={cn(
-                      "ml-auto rounded-full bg-white/10 px-2 py-0.5 text-[0.65rem] font-semibold uppercase tracking-wide text-neutral-400 transition-opacity",
-                      wide ? "opacity-100" : "opacity-0",
-                    )}
+                    className="ml-auto rounded-full bg-white/10 px-2 py-0.5 text-[0.65rem] font-semibold uppercase tracking-wide"
                   >
                     Soon
                   </span>

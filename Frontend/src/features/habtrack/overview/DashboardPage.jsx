@@ -70,12 +70,10 @@ export default function DashboardPage({ token, signOut }) {
   const stats = data && statsOf(data.summary);
   return (
     <div className="grid gap-6">
-      <div className="flex items-center justify-between gap-4">
-        <div>
-          <p className="text-sm font-medium uppercase tracking-widest text-candy">HabTrack</p>
-          <h1 className="mt-1 text-3xl font-semibold tracking-tight sm:text-4xl">Dashboard</h1>
-        </div>
-      </div>
+      <header className="w-fit rounded-2xl bg-neutral-900 px-5 py-3 text-white">
+        <p className="m-0 text-sm font-medium uppercase tracking-widest text-rose-300">HabTrack</p>
+        <h1 className="mt-1 text-3xl font-semibold tracking-tight sm:text-4xl">Dashboard</h1>
+      </header>
 
       {error && (
         <p role="alert" className="rounded-xl border border-candy/40 bg-candy/10 px-4 py-3">
@@ -111,7 +109,7 @@ export default function DashboardPage({ token, signOut }) {
 
           <section
             aria-label="Your tasks"
-            className="overflow-hidden rounded-2xl border border-neutral-700 bg-neutral-900 px-2 sm:px-4"
+            className="overflow-hidden raised-card rounded-2xl bg-neutral-900 px-2 sm:px-4"
           >
             {[
               ["daily", "Daily tasks"],
@@ -242,7 +240,7 @@ function StatsCard({ stats }) {
     ["Completed", stats.done, "Done so far", "bg-candy"],
   ];
   return (
-    <div className="relative overflow-hidden rounded-2xl border border-neutral-700 bg-neutral-900 p-6 sm:p-8">
+    <div className="relative overflow-hidden raised-card rounded-2xl bg-neutral-900 p-6 sm:p-8">
       <div className="relative flex items-start justify-between gap-6">
         <div>
           <p className="text-neutral-400">{greeting()}</p>
@@ -260,7 +258,7 @@ function StatsCard({ stats }) {
 
       <div className="relative mt-6 grid gap-3 sm:grid-cols-3">
         {tiles.map(([name, value, note, dot]) => (
-          <div key={name} className="rounded-xl border border-neutral-700 bg-neutral-800 p-4">
+          <div key={name} className="raised-card rounded-xl bg-neutral-800 p-4">
             <p className="flex items-center gap-2 text-sm text-neutral-400">
               <span className={"size-2 rounded-full " + dot} />
               {name}

@@ -1,5 +1,6 @@
 .deadline-calendar h1 {font-size:clamp(2rem,5vw,3rem);font-weight:700}
 .deadline-calendar p {margin:.75rem 0 1.25rem;color:#ccc}
+.deadline-calendar > p {color:#434343}
 .calendar-layout {display:grid;gap:1rem;align-items:start}
 .calendar-panel {padding:clamp(.75rem,2vw,1.5rem);background:#171717;border:1px solid #444;border-radius:1rem;min-width:0}
 .calendar-panel header,.calendar-panel header div {display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap}

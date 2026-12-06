@@ -55,7 +55,6 @@
     border: 1px solid rgb(255 255 255 / 0.12);
     border-radius: 1.25rem;
     background: rgb(10 10 10 / 0.8);
-    box-shadow: 0 0 90px -30px var(--candy);
     backdrop-filter: blur(14px);
   }
   .signin h1 {
@@ -152,11 +151,9 @@
   .workspace .primary {
     border-color: #ff5c78;
     background: var(--candy);
-    box-shadow: 0 0 26px -8px var(--candy);
   }
   .workspace .primary:hover:not(:disabled) {
     background: #be1231;
-    box-shadow: 0 0 34px -6px var(--candy);
   }
   .workspace :is(button, a, input, select, textarea, summary):focus-visible {
     outline: 2px solid var(--candy);
@@ -185,10 +182,7 @@
     color: white;
     text-decoration: none;
     cursor: pointer;
-    transition: box-shadow 200ms;
-  }
-  .moving-border:hover {
-    box-shadow: 0 0 28px -6px var(--candy);
+
   }
   .moving-border > span {
     display: inline-flex;
@@ -211,12 +205,16 @@
     gap: 0.9rem;
     padding: 0.7rem 1.05rem;
     border-radius: 0.75rem;
-    color: var(--muted);
+    color: #fafafa;
     font-size: 0.95rem;
     font-weight: 500;
     text-decoration: none;
     white-space: nowrap;
     transition: background-color 150ms, color 150ms;
+  }
+  nav[data-collapsed="true"] .nav-item {
+    justify-content: center;
+    padding-inline: 0;
   }
   a.nav-item:hover {
     background: rgb(255 255 255 / 0.06);
@@ -235,7 +233,6 @@
     width: 3px;
     border-radius: 3px;
     background: var(--candy);
-    box-shadow: 0 0 12px var(--candy);
   }
   .nav-item[aria-disabled="true"] {
     cursor: not-allowed;
@@ -299,8 +296,8 @@
     padding: clamp(1rem, 2.5vw, 1.75rem);
     border: 1px solid var(--line);
     border-radius: 1rem;
-    background: rgb(10 10 10 / 0.7);
-    backdrop-filter: blur(12px);
+    background: #171717;
+
     overflow-wrap: anywhere;
   }
   .panel > header {
@@ -363,7 +360,7 @@
     text-transform: capitalize;
   }
   .viewer-row small {
-    color: #737373;
+    color: #bdbdbd;
   }
   .viewer-row:is(:hover, :focus-visible, [aria-current]) {
     border-left-color: var(--candy);
@@ -374,9 +371,13 @@
   }
   .viewer-prompt {
     padding: 2rem;
-    border: 1px dashed rgb(255 255 255 / 0.18);
+    border: 1px dashed #969693;
     border-radius: 1rem;
-    color: var(--muted);
+    background: #171717;
+    color: #fafafa;
+  }
+  .viewer-prompt p {
+    color: #d4d4d4;
   }
   .task-detail > a {
     color: var(--muted);
@@ -400,6 +401,8 @@
     font-weight: 600;
   }
   .category-tools {
+    background: #171717;
+    color: white;
     margin-top: 1rem;
     padding: 0.25rem 1rem;
     border: 1px solid var(--line);
@@ -473,7 +476,6 @@
     border-color: var(--candy);
     background: var(--candy);
     color: white;
-    box-shadow: 0 0 14px -2px var(--candy);
   }
   .status-pill {
     display: inline-flex;
@@ -497,7 +499,7 @@
   [data-status="started"] :is(.dot, .pill::before) { background: white; }
   [data-status="stalled"] :is(.dot, .pill::before) { background: none; border: 1px dashed #d4d4d4; }
   [data-status="partially_done"] :is(.dot, .pill::before) { background: var(--candy); }
-  [data-status="done"] :is(.dot, .pill::before) { background: var(--candy); box-shadow: 0 0 8px var(--candy); }
+  [data-status="done"] :is(.dot, .pill::before) { background: var(--candy); }
 
   /* ---------- Task card (used by the form's live preview) ---------- */
   .task {
@@ -719,7 +721,7 @@
     border-color: var(--candy);
     background: #dc163920;
     color: white;
-    box-shadow: 0 0 0 1px var(--candy), 0 0 28px -8px var(--candy);
+    box-shadow: 0 0 0 1px var(--candy);
   }
   .types .choice:has(input:checked) small {
     color: #e5e5e5;
@@ -862,12 +864,35 @@
   background: #dc1639;
   color: white;
 }
-#root :is(.chart-preview, .task-preview) { box-shadow: none; background-image: none; }
+:is(.raised-card, .panel, .category-tools, .calendar-panel, .workspace .signin article,
+    .public-home .chart-preview, .public-home .task-preview, dialog.delete-card, dialog.modal) {
+  border: 1px solid #dc1639;
+  box-shadow: 0 3px 0 #83162a, 0 8px 16px -6px rgb(0 0 0 / 35%);
+}
 
 .workspace-grid {
-  background-attachment: fixed;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40' viewBox='0 0 40 40'%3E%3Cpath d='M0 .5H40M.5 0V40' fill='none' stroke='%23222222'/%3E%3C/svg%3E");
-  background-repeat: repeat;
+  background-color: #f3c9bf;
+  isolation: isolate;
+}
+
+#gradient-canvas {
+  --gradient-color-1: #fc0e01;
+  --gradient-color-2: #fe8a71;
+  --gradient-color-3: #595959;
+  --gradient-color-4: #f3c9bf;
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: -1;
+  pointer-events: none;
+}
+
+@layer components {
+  .workspace-grid :where(.bg-black, .bg-neutral-950, .bg-neutral-900, .panel, .calendar-panel, .moving-border) {
+    color: white;
+    color-scheme: dark;
+  }
 }
 
 .form-page:has(.task-composer) { max-width: 42rem; margin-inline: auto; }
