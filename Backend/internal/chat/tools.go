@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DevNishantHub/SelfOps/Backend/internal/fintrack"
 	"github.com/DevNishantHub/SelfOps/Backend/internal/habtrack"
 )
 
@@ -49,7 +50,7 @@ func oneOf(desc string, values []any) map[string]any {
 const whenHelp = `Date and time as RFC 3339 with the user's UTC offset, for example 2026-12-06T18:00:00+05:30.`
 
 // declarations lists every tool for the model.
-func declarations() []functionDecl {
+func declarations(finance bool) []functionDecl {
 	tools := []functionDecl{
 		{
 			Name:        "create_task",
@@ -121,6 +122,9 @@ func declarations() []functionDecl {
 			}),
 		},
 	}
+	if finance {
+		tools = append(tools, financeDeclarations()...)
+	}
 	return append(tools, functionDecl{Name: "draft_task", Description: "Prepare an editable task proposal when asked to plan or draft a task. The user saves it in chat.", Parameters: tools[0].Parameters})
 }
 
@@ -134,9 +138,10 @@ type Action struct {
 
 // toolbox runs tool calls for one chat request.
 type toolbox struct {
-	store habtrack.Store
-	now   func() time.Time
-	loc   *time.Location // the user's timezone
+	store   habtrack.Store
+	finance fintrack.Store // nil when money tools are off
+	now     func() time.Time
+	loc     *time.Location // the user's timezone
 
 	categories []habtrack.Category // refreshed when categories change
 }
@@ -161,7 +166,7 @@ func (t *toolbox) call(ctx context.Context, name string, args map[string]any) (m
 		switch {
 		case errors.As(err, &verr), errors.Is(err, habtrack.ErrDuplicateName),
 			errors.Is(err, habtrack.ErrNotFound), errors.Is(err, habtrack.ErrUnknownCategory),
-			errors.As(err, new(userError)):
+			errors.As(err, new(userError)), errors.As(err, new(*fintrack.ValidationError)):
 			return map[string]any{"error": err.Error()}, nil
 		default:
 			log.Printf("chat: tool %s failed: %v", name, err)
@@ -198,6 +203,9 @@ func (t *toolbox) run(ctx context.Context, name string, args map[string]any) (ma
 		return map[string]any{"categories": t.categories}, nil, nil
 	case "create_category":
 		return t.createCategory(ctx, args)
+	case "finance_summary", "list_expenses":
+		r, err := t.financeTool(ctx, name, args)
+		return r, nil, err
 	default:
 		return nil, nil, userError("unknown tool " + name)
 	}

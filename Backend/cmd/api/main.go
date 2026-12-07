@@ -115,8 +115,9 @@ func run() error {
 		habtrack.NewHandler(store).Register(private)
 		mux.Handle("/habtrack/", login.Protect(private))
 
+		financeStore := fintrack.NewPostgresStore(db)
 		financePrivate := http.NewServeMux()
-		fintrack.NewHandler(fintrack.NewPostgresStore(db)).Register(financePrivate)
+		fintrack.NewHandler(financeStore).Register(financePrivate)
 		mux.Handle("/fintrack/", login.Protect(financePrivate))
 
 		// Chat agent: needs a Gemini API key; without one, /chat/status says it is off.
@@ -125,6 +126,8 @@ func run() error {
 			chatHandler.Agent = &chat.Agent{
 				Client: &chat.Client{APIKey: key, Model: chatHandler.Model},
 				Store:  store,
+				// Read-only money questions ("how much did I spend on food?").
+				Finance: financeStore,
 			}
 		} else {
 			log.Print("GEMINI_API_KEY is unset; the chat agent is disabled")
