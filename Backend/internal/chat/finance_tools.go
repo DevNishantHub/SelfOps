@@ -2,52 +2,29 @@ package chat
 
 import (
 	"context"
-	"fmt"
-	"strings"
+
 	"time"
 
 	"github.com/DevNishantHub/SelfOps/Backend/internal/fintrack"
 )
-
-// Read-only money tools. The chat agent can look at FinTrack but never change
-// it: amounts, balances and budgets are edited on the FinTrack pages.
 
 func financeDeclarations() []functionDecl {
 	dates := map[string]any{
 		"from": str("First day, YYYY-MM-DD. Leave both dates out for all time."),
 		"to":   str("Last day, YYYY-MM-DD, inclusive."),
 	}
-	return []functionDecl{
-		{
-			Name: "finance_summary",
-			Description: "Money totals for a period: income, spending after refunds, savings rate, spending by category, plus current net worth, account balances and this month's budgets. " +
-				"Use for questions like \"how much did I spend on food this month\".",
-			Parameters: obj(nil, dates),
-		},
-		{
-			Name:        "list_expenses",
-			Description: "List individual expenses, newest first, optionally for one category and period.",
-			Parameters: obj(nil, map[string]any{
-				"category": str("Only this category (name)."),
-				"from":     dates["from"],
-				"to":       dates["to"],
-				"limit":    num("How many to return (default 20, at most 50)."),
-			}),
-		},
-	}
+	return append([]functionDecl{{Name: "finance_summary", Description: "Money totals, budgets and net worth. Dates filter income and spending.", Parameters: obj(nil, dates)}}, recordDeclarations()...)
 }
 
 // rupees turns paise into a plain number of rupees for the model.
 func rupees(minor int64) float64 { return float64(minor) / 100 }
 
 type financeArgs struct {
-	From     string `json:"from"`
-	To       string `json:"to"`
-	Category string `json:"category"`
-	Limit    int    `json:"limit"`
+	From string `json:"from"`
+	To   string `json:"to"`
 }
 
-func (t *toolbox) financeTool(ctx context.Context, name string, args map[string]any) (map[string]any, error) {
+func (t *toolbox) financeSummary(ctx context.Context, args map[string]any) (map[string]any, error) {
 	if t.finance == nil {
 		return nil, userError("money tools are not available")
 	}
@@ -66,11 +43,10 @@ func (t *toolbox) financeTool(ctx context.Context, name string, args map[string]
 	if a.From != "" && a.To != "" && a.From > a.To {
 		return nil, userError("from must not be after to")
 	}
-	if name == "list_expenses" {
-		return t.listExpenses(ctx, a)
-	}
-
 	today := t.now().In(t.loc).Format("2006-01-02")
+	if _, err := t.finance.RunRecurring(ctx, today); err != nil {
+		return nil, err
+	}
 	s, err := t.finance.Summary(ctx, fintrack.SummaryQuery{From: a.From, To: a.To, Today: today})
 	if err != nil {
 		return nil, err
@@ -120,47 +96,4 @@ func periodText(from, to string) string {
 		return "since " + from
 	}
 	return from + " to " + to
-}
-
-func (t *toolbox) listExpenses(ctx context.Context, a financeArgs) (map[string]any, error) {
-	limit := a.Limit
-	if limit <= 0 {
-		limit = defaultTop
-	}
-	if limit > maxListed {
-		limit = maxListed
-	}
-	f := fintrack.ListFilter{From: a.From, To: a.To, Limit: limit}
-	if name := strings.TrimSpace(a.Category); name != "" {
-		cats, _, err := t.finance.Categories().List(ctx, fintrack.ListFilter{Limit: 200})
-		if err != nil {
-			return nil, err
-		}
-		var names []string
-		for _, c := range cats {
-			if strings.EqualFold(c.Name, name) {
-				id := c.ID
-				f.CategoryID = &id
-			}
-			names = append(names, c.Name)
-		}
-		if f.CategoryID == nil {
-			return nil, userError(fmt.Sprintf("no expense category named %q. Existing: [%s]", name, strings.Join(names, ", ")))
-		}
-	}
-	items, total, err := t.finance.Expenses().List(ctx, f)
-	if err != nil {
-		return nil, err
-	}
-	rows := make([]map[string]any, 0, len(items))
-	var shown int64
-	for _, e := range items {
-		cat := "Uncategorized"
-		if e.CategoryName != nil {
-			cat = *e.CategoryName
-		}
-		rows = append(rows, map[string]any{"date": e.SpentOn, "category": cat, "amount": rupees(e.AmountMinor), "note": e.Note})
-		shown += e.AmountMinor
-	}
-	return map[string]any{"expenses": rows, "matching": total, "shown_total": rupees(shown)}, nil
 }

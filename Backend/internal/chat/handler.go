@@ -47,7 +47,7 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 }
 
 func (h *Handler) status(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"enabled": h.Agent != nil, "model": h.Model})
+	writeJSON(w, http.StatusOK, map[string]any{"enabled": h.Agent != nil, "money_enabled": h.Agent != nil && h.Agent.Finance != nil, "model": h.Model})
 }
 
 type messagesRequest struct {
@@ -56,8 +56,7 @@ type messagesRequest struct {
 }
 
 // messages handles POST /chat/messages: one user message in, one reply out.
-// The web app sends the recent conversation each time; nothing is stored on
-// the server.
+// The web app sends the recent conversation each time.
 func (h *Handler) messages(w http.ResponseWriter, r *http.Request) {
 	if h.Agent == nil {
 		writeError(w, http.StatusServiceUnavailable, "The chat agent is not set up. Add GEMINI_API_KEY to Backend/.env and restart the API.")

@@ -131,6 +131,7 @@ func declarations(finance bool) []functionDecl {
 // Action describes one change the agent made. The web app shows it as a card
 // and refreshes its data.
 type Action struct {
+	Money    map[string]any     `json:"money,omitempty"`
 	Kind     string             `json:"kind"` // task_created, task_updated or category_created
 	Task     *habtrack.Task     `json:"task,omitempty"`
 	Category *habtrack.Category `json:"category,omitempty"`
@@ -166,11 +167,11 @@ func (t *toolbox) call(ctx context.Context, name string, args map[string]any) (m
 		switch {
 		case errors.As(err, &verr), errors.Is(err, habtrack.ErrDuplicateName),
 			errors.Is(err, habtrack.ErrNotFound), errors.Is(err, habtrack.ErrUnknownCategory),
-			errors.As(err, new(userError)), errors.As(err, new(*fintrack.ValidationError)):
+			errors.Is(err, fintrack.ErrDuplicateName), errors.Is(err, fintrack.ErrConflict), errors.Is(err, fintrack.ErrNotFound), errors.Is(err, fintrack.ErrUnknownReference), errors.As(err, new(userError)), errors.As(err, new(*fintrack.ValidationError)):
 			return map[string]any{"error": err.Error()}, nil
 		default:
 			log.Printf("chat: tool %s failed: %v", name, err)
-			return map[string]any{"error": "internal error, nothing was changed"}, nil
+			return map[string]any{"error": "The operation could not be confirmed. Check the record before attempting another write.", "unconfirmed": true}, nil
 		}
 	}
 	return result, action
@@ -203,11 +204,23 @@ func (t *toolbox) run(ctx context.Context, name string, args map[string]any) (ma
 		return map[string]any{"categories": t.categories}, nil, nil
 	case "create_category":
 		return t.createCategory(ctx, args)
-	case "finance_summary", "list_expenses":
-		r, err := t.financeTool(ctx, name, args)
+	case "finance_summary":
+		r, err := t.financeSummary(ctx, args)
 		return r, nil, err
 	default:
-		return nil, nil, userError("unknown tool " + name)
+		if t.finance != nil && (name == "update_record" || name == "set_budget" || strings.HasPrefix(name, "add_")) {
+			var result map[string]any
+			var action *Action
+			err := t.finance.Atomic(ctx, func(store fintrack.Store) error {
+				box := *t
+				box.finance = store
+				var e error
+				result, action, e = box.moneyRecord(ctx, name, args)
+				return e
+			})
+			return result, action, err
+		}
+		return t.moneyRecord(ctx, name, args)
 	}
 }
 
