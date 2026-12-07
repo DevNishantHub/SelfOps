@@ -68,6 +68,24 @@ export function Link({ href, ...props }) {
   return <a href={href} onClick={onClick} {...props} />;
 }
 
+/** FinTrack pages under /dashboard/fintrack/, named "fin-<slug>". */
+export const FIN_SLUGS = [
+  "income",
+  "other-income",
+  "returns",
+  "refunds",
+  "expenses",
+  "holdings",
+  "investments",
+  "savings",
+  "transfers",
+  "accounts",
+  "budgets",
+  "recurring",
+  "categories",
+  "sources",
+];
+
 /**
  * Which page a path belongs to: { name, params, private }. `private` pages need
  * a signed-in user. Unknown paths come back as "not-found".
@@ -86,13 +104,9 @@ export function matchRoute(pathname) {
     "/dashboard/tasks": app("tasks"),
     "/dashboard/tasks/new": app("task-new"),
     "/dashboard/fintrack": app("fintrack"),
-    "/dashboard/fintrack/income": app("fin-income"),
-    "/dashboard/fintrack/money-in": app("fin-money-in"),
-    "/dashboard/fintrack/expenses": app("fin-expenses"),
-    "/dashboard/fintrack/investments": app("fin-investments"),
-    "/dashboard/fintrack/savings": app("fin-savings"),
-    "/dashboard/fintrack/accounts": app("fin-accounts"),
-    "/dashboard/fintrack/categories": app("fin-categories"),
+    ...Object.fromEntries(
+      FIN_SLUGS.map((slug) => [`/dashboard/fintrack/${slug}`, app("fin-" + slug)]),
+    ),
   };
   if (fixed[path]) return fixed[path];
   const detail = path.match(/^\/dashboard\/tasks\/(\d+)$/);

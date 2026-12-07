@@ -1,4 +1,3 @@
-import { INCOME_SOURCES } from "../constants.js";
 import IncomeLedger from "./IncomeLedger.jsx";
 
 export default function IncomePage({ token, signOut }) {
@@ -10,9 +9,7 @@ export default function IncomePage({ token, signOut }) {
       kind="earned"
       title="Income"
       noun="income"
-      blurb="Money you earn: salary, freelance work, business, interest."
-      sourceLabel="Source"
-      sources={INCOME_SOURCES}
+      blurb="Money you earn: salary, freelance work, business. Interest and dividends go under Returns."
     />
   );
 }

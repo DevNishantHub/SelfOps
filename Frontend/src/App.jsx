@@ -3,13 +3,20 @@ import Login from "./features/auth/Login.jsx";
 import { useSession } from "./features/auth/useSession.js";
 import ChatPage from "./features/chat/ChatPage.jsx";
 import AccountsPage from "./features/fintrack/accounts/AccountsPage.jsx";
+import BudgetsPage from "./features/fintrack/budgets/BudgetsPage.jsx";
 import CategoriesPage from "./features/fintrack/categories/CategoriesPage.jsx";
 import FinDashboard from "./features/fintrack/dashboard/FinDashboard.jsx";
 import ExpensesPage from "./features/fintrack/expenses/ExpensesPage.jsx";
 import IncomePage from "./features/fintrack/income/IncomePage.jsx";
+import OtherIncomePage from "./features/fintrack/income/OtherIncomePage.jsx";
+import RefundsPage from "./features/fintrack/income/RefundsPage.jsx";
+import ReturnsPage from "./features/fintrack/income/ReturnsPage.jsx";
+import HoldingsPage from "./features/fintrack/investments/HoldingsPage.jsx";
 import InvestmentsPage from "./features/fintrack/investments/InvestmentsPage.jsx";
-import MoneyInPage from "./features/fintrack/money-in/MoneyInPage.jsx";
+import RecurringPage from "./features/fintrack/recurring/RecurringPage.jsx";
 import SavingsPage from "./features/fintrack/savings/SavingsPage.jsx";
+import SourcesPage from "./features/fintrack/sources/SourcesPage.jsx";
+import TransfersPage from "./features/fintrack/transfers/TransfersPage.jsx";
 import Calendar from "./features/habtrack/calendar/Calendar.jsx";
 import AppShell from "./features/habtrack/layout/AppShell.jsx";
 import DashboardPage from "./features/habtrack/overview/DashboardPage.jsx";
@@ -32,12 +39,19 @@ const TITLES = {
   chat: "Chat Agent",
   fintrack: "FinTrack",
   "fin-income": "Income",
-  "fin-money-in": "Money in",
+  "fin-other-income": "Other income",
+  "fin-returns": "Returns",
+  "fin-refunds": "Refunds",
   "fin-expenses": "Expenses",
-  "fin-investments": "Investments",
+  "fin-holdings": "Holdings",
+  "fin-investments": "Buy / sell",
   "fin-savings": "Savings",
+  "fin-transfers": "Transfers",
   "fin-accounts": "Accounts",
+  "fin-budgets": "Budgets",
+  "fin-recurring": "Recurring",
   "fin-categories": "Categories",
+  "fin-sources": "Income sources",
   "not-found": "Page not found",
 };
 
@@ -45,12 +59,19 @@ const TITLES = {
 const FINTRACK_PAGES = {
   fintrack: FinDashboard,
   "fin-income": IncomePage,
-  "fin-money-in": MoneyInPage,
+  "fin-other-income": OtherIncomePage,
+  "fin-returns": ReturnsPage,
+  "fin-refunds": RefundsPage,
   "fin-expenses": ExpensesPage,
+  "fin-holdings": HoldingsPage,
   "fin-investments": InvestmentsPage,
   "fin-savings": SavingsPage,
+  "fin-transfers": TransfersPage,
   "fin-accounts": AccountsPage,
+  "fin-budgets": BudgetsPage,
+  "fin-recurring": RecurringPage,
   "fin-categories": CategoriesPage,
+  "fin-sources": SourcesPage,
 };
 
 /** The page for a signed-in route. */

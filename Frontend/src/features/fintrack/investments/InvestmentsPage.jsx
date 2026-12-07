@@ -1,55 +1,78 @@
-import { INVESTMENT_TYPES, labelOf } from "../constants.js";
+import { Link } from "../../../shared/router.jsx";
+import { TXN_KINDS, labelOf } from "../constants.js";
 import LedgerPage from "../ledger/LedgerPage.jsx";
 import { NOTE_FIELD, dateAndNote } from "../ledger/shared.js";
-import { formatMoney } from "../money.js";
-
-const fields = [
-  {
-    name: "name",
-    label: "Name",
-    type: "text",
-    required: true,
-    max: 100,
-    placeholder: "Nifty 50 index fund",
-  },
-  { name: "type", label: "Type", type: "select", required: true, options: INVESTMENT_TYPES },
-  { name: "amount_minor", label: "Amount invested (₹)", type: "money", required: true },
-  {
-    name: "current_value_minor",
-    label: "Current value (₹)",
-    type: "money",
-    allowZero: true,
-    hint: "Optional. Update it later to see your gain or loss.",
-  },
-  { name: "invested_on", label: "Date invested", type: "date", required: true },
-  NOTE_FIELD,
-];
-
-/** "Now ₹5,300 (+6%)" when a current value is known. */
-function valueNote(i) {
-  if (i.current_value_minor === null) return undefined;
-  const change = ((i.current_value_minor - i.amount_minor) / i.amount_minor) * 100;
-  const sign = change > 0 ? "+" : "";
-  return `Now ${formatMoney(i.current_value_minor)} (${sign}${change.toFixed(1)}%)`;
-}
+import { useOptions } from "../ledger/useOptions.js";
 
 export default function InvestmentsPage({ token, signOut }) {
+  const holdings = useOptions(token, signOut, "holdings");
+  const accounts = useOptions(token, signOut, "accounts");
+  const none = holdings.ready && holdings.items.length === 0;
+
+  const fields = [
+    {
+      name: "holding_id",
+      label: "Investment",
+      type: "select",
+      required: true,
+      numeric: true,
+      options: holdings.options,
+    },
+    {
+      name: "kind",
+      label: "Type",
+      type: "select",
+      required: true,
+      options: TXN_KINDS,
+      defaultValue: "buy",
+    },
+    { name: "amount_minor", label: "Amount (₹)", type: "money", required: true },
+    { name: "txn_on", label: "Date", type: "date", required: true },
+    {
+      name: "account_id",
+      label: "Account",
+      type: "select",
+      numeric: true,
+      options: accounts.options,
+      hint: "Optional. A buy takes the money out of this account; a sell puts it in.",
+    },
+    NOTE_FIELD,
+  ];
   return (
     <LedgerPage
       token={token}
       signOut={signOut}
       current="/dashboard/fintrack/investments"
-      title="Investments"
-      blurb="Money you put into stocks, funds, gold and more. Each entry is one amount invested."
+      title="Buy / sell"
+      blurb="Every time you put money into a holding (each SIP instalment) or take it out. Selling is recorded here, not as income."
       resource="investments"
-      noun="investment"
+      noun="transaction"
       fields={fields}
-      filter={{ param: "type", label: "Type", options: INVESTMENT_TYPES }}
-      row={(i) => ({
-        title: i.name,
-        sub: `${labelOf(INVESTMENT_TYPES, i.type)} · ${dateAndNote(i.invested_on, i.note)}`,
-        amount: i.amount_minor,
-        amountNote: valueNote(i),
+      ready={holdings.ready && accounts.ready && !none}
+      filter={{ param: "holding_id", label: "Investment", options: holdings.options }}
+      notice={
+        none && (
+          <p className="m-0 rounded-xl border border-white/15 bg-white/5 px-4 py-3 text-sm text-neutral-300">
+            Add the investment first on the{" "}
+            <Link
+              href="/dashboard/fintrack/holdings"
+              className="font-semibold text-white underline underline-offset-4"
+            >
+              Holdings page
+            </Link>
+            .
+          </p>
+        )
+      }
+      row={(t) => ({
+        title: `${labelOf(TXN_KINDS, t.kind)} · ${t.holding_name}`,
+        sub: [
+          dateAndNote(t.txn_on, t.note),
+          t.account_name && (t.kind === "buy" ? "from " : "into ") + t.account_name,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        amount: t.amount_minor,
       })}
     />
   );

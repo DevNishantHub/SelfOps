@@ -5,9 +5,11 @@ import { MAX_MINOR, minorToInput, parseMoney } from "../money.js";
 //
 //   { name, label, type, required?, options?, numeric?, allowZero?, max?, ... }
 //
-// type: "money" (typed in rupees, sent as paise), "date", "text", "textarea",
-// "select" (options are [value, label]; numeric sends a number, a blank
-// optional select sends null) or "color" (a #rrggbb value or none).
+// type: "money" (typed in rupees, sent as paise), "percent" (typed as 7.25,
+// sent as basis points: 725), "date" (noToday: a new form starts blank), "text",
+// "textarea", "select" (options are [value, label]; numeric sends a number,
+// boolean sends true/false, a blank optional select sends null) or "color"
+// (a #rrggbb value or none).
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const COLOR = /^#[0-9a-f]{6}$/i;
@@ -18,8 +20,8 @@ export function initialValues(fields, item, today) {
   for (const f of fields) {
     const stored = item?.[f.name];
     if (stored === null || stored === undefined) {
-      values[f.name] = !item && f.type === "date" ? today : (f.defaultValue ?? "");
-    } else if (f.type === "money") {
+      values[f.name] = !item && f.type === "date" && !f.noToday ? today : (f.defaultValue ?? "");
+    } else if (f.type === "money" || f.type === "percent") {
       values[f.name] = minorToInput(stored);
     } else {
       values[f.name] = String(stored);
@@ -66,6 +68,12 @@ export function buildBody(fields, values, fixed = {}) {
         }
         break;
       }
+      case "percent": {
+        const bp = parseMoney(text);
+        if (bp === null || bp > 10000) errors[f.name] = "Use a rate like 7 or 7.25 (0 to 100).";
+        else body[f.name] = bp;
+        break;
+      }
       case "date":
         if (!DATE.test(text) || Number.isNaN(Date.parse(text)))
           errors[f.name] = "Pick a valid date.";
@@ -74,7 +82,7 @@ export function buildBody(fields, values, fixed = {}) {
       case "select":
         if (!f.options.some(([value]) => String(value) === text))
           errors[f.name] = "Choose " + what + ".";
-        else body[f.name] = f.numeric ? Number(text) : text;
+        else body[f.name] = f.numeric ? Number(text) : f.boolean ? text === "true" : text;
         break;
       case "color":
         if (!COLOR.test(text)) errors[f.name] = "Pick one of the colors.";

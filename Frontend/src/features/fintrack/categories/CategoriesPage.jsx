@@ -1,4 +1,5 @@
 import LedgerPage from "../ledger/LedgerPage.jsx";
+import { useOptions } from "../ledger/useOptions.js";
 
 const fields = [
   {
@@ -18,19 +19,25 @@ const fields = [
 ];
 
 export default function CategoriesPage({ token, signOut }) {
+  const categories = useOptions(token, signOut, "categories");
   return (
     <LedgerPage
       token={token}
       signOut={signOut}
       current="/dashboard/fintrack/categories"
       title="Categories"
-      blurb="The groups your expenses fall into. The spending chart on the dashboard is split by these."
+      blurb="The groups your expenses fall into. The spending chart, budgets and refunds all use these."
       resource="categories"
       noun="category"
       fields={fields}
       dated={false}
+      ready={categories.ready}
       row={(c) => ({ title: c.name, color: c.color ?? "" })}
-      deleteNote="Expenses in this category are kept and become uncategorized."
+      reassign={{
+        label: "Move its expenses, refunds, budget and recurring items to",
+        options: () => categories.options,
+        orphan: "Leave its expenses without a category (budget and recurring items are removed)",
+      }}
       empty="No categories yet. Add the ones you spend on, like Food or Rent."
     />
   );

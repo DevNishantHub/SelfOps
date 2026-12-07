@@ -23,12 +23,19 @@ describe("matchRoute", () => {
     expect(matchRoute("/dashboard/fintrack")).toMatchObject({ name: "fintrack", private: true });
     for (const page of [
       "income",
-      "money-in",
+      "other-income",
+      "returns",
+      "refunds",
       "expenses",
+      "holdings",
       "investments",
       "savings",
+      "transfers",
       "accounts",
+      "budgets",
+      "recurring",
       "categories",
+      "sources",
     ]) {
       expect(matchRoute(`/dashboard/fintrack/${page}/`)).toMatchObject({
         name: "fin-" + page,

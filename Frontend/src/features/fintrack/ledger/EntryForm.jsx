@@ -99,11 +99,13 @@ export default function EntryForm({ fields, item, fixed, today, submitLabel, onS
                 <input
                   {...common}
                   type={f.type === "date" ? "date" : "text"}
-                  inputMode={f.type === "money" ? "decimal" : undefined}
+                  inputMode={f.type === "money" || f.type === "percent" ? "decimal" : undefined}
                   autoComplete="off"
                   autoFocus={i === 0}
                   maxLength={f.max}
-                  placeholder={f.type === "money" ? "0.00" : f.placeholder}
+                  placeholder={
+                    f.type === "money" ? "0.00" : f.type === "percent" ? "7.25" : f.placeholder
+                  }
                   list={f.suggestions ? id + "-list" : undefined}
                 />
                 {f.suggestions && (

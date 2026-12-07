@@ -30,6 +30,10 @@ const PAGE_SIZE = 20;
  *   ready      false disables "Add" while the form's options are still loading
  *   notice     text shown above the list (hints, such as "create a category first")
  *   deleteNote extra sentence in the delete confirmation
+ *   reassign   { label, options(item) -> [[id, label]], orphan?: label } adds a "move its
+ *              entries to..." choice to the delete dialog (sent as ?reassign_to=, or
+ *              ?uncategorize=true for the orphan choice). The user must choose one.
+ *   rowActions(item, { reload, toast }) extra buttons shown on each row
  */
 export default function LedgerPage({
   token,
@@ -48,6 +52,8 @@ export default function LedgerPage({
   notice,
   deleteNote,
   empty,
+  reassign,
+  rowActions,
 }) {
   const api = useFinApi(token, signOut);
   const [params, setParams] = useSearchParams();
@@ -56,6 +62,7 @@ export default function LedgerPage({
   const [dialog, setDialog] = useState(null); // { item } while the form is open (item is undefined when adding)
   const [removing, setRemoving] = useState(null);
   const [removeError, setRemoveError] = useState("");
+  const [moveTo, setMoveTo] = useState("");
   const [toast, setToast] = useState("");
 
   const from = dated ? params.get("from") || "" : "";
@@ -107,8 +114,17 @@ export default function LedgerPage({
 
   async function remove() {
     setRemoveError("");
+    if (reassign && !moveTo) {
+      setRemoveError("Choose where its entries should go.");
+      return;
+    }
     try {
-      await api(`${resource}/${removing.id}`, "DELETE");
+      const q = !reassign
+        ? ""
+        : moveTo === "orphan"
+          ? "?uncategorize=true"
+          : "?reassign_to=" + encodeURIComponent(moveTo);
+      await api(`${resource}/${removing.id}${q}`, "DELETE");
       setRemoving(null);
       setToast("Deleted.");
       list.reload();
@@ -129,12 +145,12 @@ export default function LedgerPage({
         </button>
       }
     >
-      {blurb && <p className="m-0 -mt-2 max-w-2xl text-neutral-400">{blurb}</p>}
+      {blurb && <p className="m-0 max-w-prose leading-relaxed text-neutral-300">{blurb}</p>}
       {notice}
 
       {(dated || filter) && (
         <div
-          className="flex flex-wrap items-end gap-3"
+          className="flex flex-wrap items-end gap-3 rounded-xl border border-neutral-700 bg-neutral-900 p-4"
           role="search"
           aria-label={"Filter " + title.toLowerCase()}
         >
@@ -240,6 +256,7 @@ export default function LedgerPage({
                       )}
                     </div>
                   )}
+                  {rowActions?.(item, { reload: list.reload, toast: setToast })}
                   <button
                     type="button"
                     className="icon-button"
@@ -254,6 +271,7 @@ export default function LedgerPage({
                     aria-label={`Delete ${r.title}`}
                     onClick={() => {
                       setRemoveError("");
+                      setMoveTo("");
                       setRemoving(item);
                     }}
                   >
@@ -315,6 +333,23 @@ export default function LedgerPage({
             <p>
               “{row(removing).title}” will be permanently deleted. {deleteNote}
             </p>
+            {reassign && (
+              <label className="grid gap-1 text-sm text-neutral-300">
+                {reassign.label}
+                <select value={moveTo} onChange={(e) => setMoveTo(e.target.value)}>
+                  <option value="">Choose…</option>
+                  {reassign
+                    .options(removing)
+                    .filter(([value]) => String(value) !== String(removing.id))
+                    .map(([value, label]) => (
+                      <option key={value} value={value}>
+                        {label}
+                      </option>
+                    ))}
+                  {reassign.orphan && <option value="orphan">{reassign.orphan}</option>}
+                </select>
+              </label>
+            )}
             {removeError && <p role="alert">{removeError}</p>}
             <div className="form-actions">
               <button type="button" autoFocus onClick={() => setRemoving(null)}>
