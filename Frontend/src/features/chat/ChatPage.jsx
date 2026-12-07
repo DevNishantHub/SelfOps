@@ -10,6 +10,8 @@ import { loadMessages, makeMessage, saveMessages, timezone, toHistory } from "./
 import ChatMarkdown from "./ChatMarkdown.jsx";
 import ChatWidget from "./ChatWidget.jsx";
 
+import MoneyWidget, { MoneyConfirmation } from "./MoneyWidget.jsx";
+
 const MAX_LENGTH = 4000; // matches the server's limit for one message
 const SUGGESTIONS = [
   "Add a daily task: read 20 pages, repeat every day",
@@ -52,10 +54,10 @@ export default function ChatPage({ token, signOut }) {
 
   /** Adds the user's message to `base`, asks the server, and shows the reply. */
   const send = useCallback(
-    async (text, base) => {
+    async (text, base, previous) => {
       const clean = text.trim();
       if (!clean || busy) return;
-      const next = [...base, makeMessage("user", clean)];
+      const next = [...base, previous ?? makeMessage("user", clean)];
       setMessages(next);
       setDraft("");
       setError("");
@@ -68,6 +70,7 @@ export default function ChatPage({ token, signOut }) {
           "POST",
           { messages: toHistory(next), timezone: timezone() },
           controller.signal,
+          { "Idempotency-Key": "chat-" + next.at(-1).id },
         );
         const reply = makeMessage(
           "assistant",
@@ -122,7 +125,38 @@ export default function ChatPage({ token, signOut }) {
     );
   }
 
-  const retry = () => send(messages[messages.length - 1].text, messages.slice(0, -1));
+  function saveMoney(messageId, index, money) {
+    setMessages((current) =>
+      current.map((m) =>
+        m.id !== messageId
+          ? m
+          : {
+              ...m,
+              savedRecords: [
+                ...(m.savedRecords ?? []),
+                { collection: money.collection, record: money.record },
+              ],
+              widgets: m.widgets.map((w, i) => {
+                if (i !== index) return w;
+                if (w.kind === "list_records")
+                  return {
+                    ...w,
+                    money: {
+                      ...w.money,
+                      records: w.money.records.map((r) =>
+                        r.id === money.record.id ? money.record : r,
+                      ),
+                      confirmation: money,
+                    },
+                  };
+                return { kind: "money_saved", money };
+              }),
+            },
+      ),
+    );
+  }
+  const retry = () =>
+    send(messages[messages.length - 1].text, messages.slice(0, -1), messages.at(-1));
   const disabled = status.data?.enabled === false;
   const last = messages[messages.length - 1];
 
@@ -132,7 +166,7 @@ export default function ChatPage({ token, signOut }) {
         <div>
           <h1>Chat Agent</h1>
           <p className="mt-1 text-sm text-neutral-300">
-            Ask me to add or change tasks, or what’s on your plate.
+            Manage tasks and FinTrack entries, or ask for a summary.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -166,11 +200,17 @@ export default function ChatPage({ token, signOut }) {
             className="flex-1 overflow-y-auto px-4 py-5 sm:px-6"
           >
             {!messages.length ? (
-              <Welcome onPick={(text) => send(text, [])} disabled={busy} />
+              <Welcome
+                moneyEnabled={status.data?.money_enabled}
+                onPick={(text) => send(text, [])}
+                disabled={busy}
+              />
             ) : (
               <ul className="mx-auto grid max-w-3xl gap-5">
                 {messages.map((m) => (
                   <MessageRow
+                    api={api}
+                    onMoneySave={saveMoney}
                     key={m.id}
                     message={m}
                     onComplete={completeTask}
@@ -245,7 +285,7 @@ export default function ChatPage({ token, signOut }) {
 }
 
 /** One chat bubble, plus cards for anything the assistant changed. */
-function MessageRow({ message, onComplete, onSaveDraft }) {
+function MessageRow({ api, onMoneySave, message, onComplete, onSaveDraft }) {
   const mine = message.role === "user";
   return (
     <motion.li
@@ -265,20 +305,31 @@ function MessageRow({ message, onComplete, onSaveDraft }) {
         <ActionCard key={i} action={action} />
       ))}
       {!mine &&
-        message.widgets.map((widget, i) => (
-          <ChatWidget
-            onSave={(payload) => onSaveDraft(message.id, i, payload)}
-            key={i}
-            widget={widget}
-            onComplete={onComplete}
-          />
-        ))}
+        message.widgets.map((widget, i) =>
+          widget.money ? (
+            <MoneyWidget
+              requestKey={"draft-" + message.id + "-" + i}
+              key={i}
+              widget={widget}
+              api={api}
+              onSaved={(money) => onMoneySave(message.id, i, money)}
+            />
+          ) : (
+            <ChatWidget
+              onSave={(payload) => onSaveDraft(message.id, i, payload)}
+              key={i}
+              widget={widget}
+              onComplete={onComplete}
+            />
+          ),
+        )}
     </motion.li>
   );
 }
 
 /** A small card for a task or category the assistant created or changed. */
 function ActionCard({ action }) {
+  if (action.money) return <MoneyConfirmation money={action.money} />;
   const { task, category } = action;
   const base = "flex max-w-[85%] items-center gap-3 raised-card rounded-xl bg-black px-4 py-3";
   if (category) {
@@ -335,7 +386,7 @@ function Typing() {
   );
 }
 
-function Welcome({ onPick, disabled }) {
+function Welcome({ onPick, disabled, moneyEnabled }) {
   return (
     <div className="mx-auto flex h-full max-w-3xl flex-col justify-center gap-6 py-6">
       <div className="flex items-center gap-3">
@@ -345,11 +396,13 @@ function Welcome({ onPick, disabled }) {
         <h2>What should we plan?</h2>
       </div>
       <p className="m-0 text-neutral-400">
-        Tell me about a task in your own words. I’ll fill in the type, deadline and category, create
-        it, and tell you what I did.
+        Describe a task or a money entry. Ask for a draft to review it before saving.
       </p>
       <div className="grid gap-2 sm:grid-cols-2">
-        {SUGGESTIONS.map((text) => (
+        {(moneyEnabled
+          ? [...SUGGESTIONS, "Draft a ₹250 food expense", "Show my spending this month"]
+          : SUGGESTIONS
+        ).map((text) => (
           <button
             key={text}
             type="button"

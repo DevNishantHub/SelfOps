@@ -1,0 +1,311 @@
+import { useState } from "react";
+import { useQuery } from "../../shared/useQuery.js";
+import EntryForm from "../fintrack/ledger/EntryForm.jsx";
+import { formatMoney } from "../fintrack/money.js";
+import {
+  ACCOUNT_KINDS,
+  TXN_KINDS,
+  RULE_KINDS,
+  SOURCE_KINDS,
+  FREQUENCIES,
+  INVESTMENT_TYPES,
+} from "../fintrack/constants.js";
+
+const fieldsByCollection = {
+  expenses: "category amount spent_on account note",
+  income: "kind source amount received_on account holding category note",
+  transfers: "from_account to_account amount transferred_on note",
+  savings: "account from_account amount saved_on note",
+  investments: "holding kind account amount txn_on note",
+  holdings: "name type current_value interest_rate_bp maturity_date note",
+  accounts: "name kind opening_balance",
+  recurring: "name kind amount frequency next_due_on active account category source holding",
+  categories: "name color",
+  "income-sources": "name kind",
+  budgets: "category amount",
+};
+const refs = {
+  account: "accounts",
+  from_account: "accounts",
+  to_account: "accounts",
+  source: "income-sources",
+  category: "categories",
+  holding: "holdings",
+};
+const kinds = {
+  accounts: ACCOUNT_KINDS,
+  investments: TXN_KINDS,
+  recurring: RULE_KINDS,
+  "income-sources": SOURCE_KINDS,
+  income: [...SOURCE_KINDS, ["return", "Return"], ["refund", "Refund"]],
+};
+const card = "raised-card w-full max-w-xl rounded-xl p-4 space-y-3";
+function describe(r) {
+  return (
+    [
+      r.name,
+      r.kind,
+      r.type,
+      r.frequency,
+      typeof r.active === "boolean" && (r.active ? "Active" : "Paused"),
+      r.current_value_minor != null && "Value " + formatMoney(r.current_value_minor),
+      r.interest_rate_bp != null && "Interest " + r.interest_rate_bp / 100 + "%",
+      r.maturity_date,
+      r.color,
+      r.opening_balance_minor != null && "Opening " + formatMoney(r.opening_balance_minor),
+      r.category_name,
+      r.source_name,
+      r.holding_name,
+      r.from_account_name,
+      r.to_account_name,
+      r.account_name,
+      r.spent_on ?? r.received_on ?? r.transferred_on ?? r.txn_on ?? r.saved_on ?? r.next_due_on,
+      r.note,
+      r.amount_minor != null && formatMoney(r.amount_minor),
+    ]
+      .filter(Boolean)
+      .join(" · ") || "Record " + r.id
+  );
+}
+export function MoneyConfirmation({ money }) {
+  return (
+    <div className={card} role="status">
+      <strong>Saved to {money.collection}</strong>
+      <div>{describe(money.record)}</div>
+      {money.balances?.map((a) => (
+        <div key={a.id}>
+          {a.name} {a.liability ? (a.balance_minor > 0 ? "credit" : "owed") : "balance"} ·{" "}
+          {formatMoney(a.liability ? Math.abs(a.balance_minor) : a.balance_minor)}
+        </div>
+      ))}
+      {money.drift_minor != null && (
+        <div>Reconciliation difference · {formatMoney(money.drift_minor)}</div>
+      )}
+      {money.balance_warning}
+    </div>
+  );
+}
+function Summary({ m }) {
+  const money = (v) => formatMoney(Math.round(v * 100));
+  return (
+    <section aria-label="Money summary" className={card}>
+      <h3>Money summary · {m.period}</h3>
+      <dl>
+        {[
+          ["Income", money(m.income)],
+          ["Spending", money(m.spending)],
+          ["Savings rate", m.savings_rate_percent == null ? "—" : m.savings_rate_percent + "%"],
+          ["Current net worth", money(m.net_worth)],
+        ].map(([k, v]) => (
+          <div key={k} className="flex justify-between">
+            <dt>{k}</dt>
+            <dd>{v}</dd>
+          </div>
+        ))}
+      </dl>
+      {m.spending_by_category?.map((c) => (
+        <div key={c.category}>
+          {c.category} · {money(c.spent)}{" "}
+          <progress
+            aria-label={c.category + " spending"}
+            value={Math.max(0, c.spent)}
+            max={Math.max(1, ...m.spending_by_category.map((x) => x.spent))}
+          />
+        </div>
+      ))}
+      {m.budgets_this_month?.map((b) => (
+        <div key={b.category}>
+          {b.category} budget this month · {money(b.spent_this_month)} / {money(b.budget)}{" "}
+          <progress
+            aria-label={b.category + " budget"}
+            value={Math.max(0, b.spent_this_month)}
+            max={b.budget}
+          />
+        </div>
+      ))}
+    </section>
+  );
+}
+function Editor({ requestKey, api, collection, record, onSaved, onCancel }) {
+  const keys = fieldsByCollection[collection].split(" ");
+  const query = useQuery(
+    async (signal) => {
+      const options = {};
+      await Promise.all(
+        [...new Set(keys.map((k) => refs[k]).filter(Boolean))].map(async (ref) => {
+          let rows = [];
+          for (;;) {
+            const page = await api(
+              "/fintrack/" + ref + "?limit=200&offset=" + rows.length,
+              "GET",
+              undefined,
+              signal,
+            );
+            rows = rows.concat(page);
+            if (page.length < 200) break;
+          }
+          options[ref] = rows.map((r) => [r.id, r.name]);
+        }),
+      );
+      const item = record.id
+        ? await api("/fintrack/" + collection + "/" + record.id, "GET", undefined, signal)
+        : record;
+      return { options, item };
+    },
+    [api, collection, record.id],
+  );
+  if (query.error)
+    return (
+      <p role="alert">
+        {query.error} <button onClick={query.reload}>Retry</button>
+      </p>
+    );
+  if (!query.data) return <p>Loading entry…</p>;
+  const fields = keys.map((k) => {
+    let label = k.replaceAll("_", " ");
+    label = label[0].toUpperCase() + label.slice(1);
+    if (refs[k])
+      return {
+        name: k + "_id",
+        label,
+        type: "select",
+        numeric: true,
+        options: query.data.options[refs[k]],
+        requiredWhen: (values) =>
+          (collection === "income" &&
+            { earned: "source", other: "source", return: "holding", refund: "category" }[
+              values.kind
+            ] === k) ||
+          (collection === "recurring" &&
+            { expense: "category", income: "source", investment: "holding" }[values.kind] === k),
+        required:
+          (collection === "savings" && k === "account") ||
+          ((collection === "expenses" || collection === "budgets") && k === "category") ||
+          collection === "transfers" ||
+          (collection === "investments" && k === "holding"),
+      };
+    if (["amount", "opening_balance", "current_value"].includes(k))
+      return {
+        name: k + "_minor",
+        label: label + " (₹)",
+        type: "money",
+        required: k === "amount",
+        allowZero: k !== "amount",
+        signed: k === "opening_balance",
+      };
+    const options =
+      k === "kind"
+        ? kinds[collection]
+        : k === "type"
+          ? INVESTMENT_TYPES
+          : k === "frequency"
+            ? FREQUENCIES
+            : k === "active"
+              ? [
+                  ["true", "Active"],
+                  ["false", "Paused"],
+                ]
+              : null;
+    if (options)
+      return { name: k, label, type: "select", options, boolean: k === "active", required: true };
+    if (k === "interest_rate_bp") return { name: k, label: "Interest rate (%)", type: "percent" };
+    return {
+      name: k,
+      label,
+      type:
+        k.endsWith("_on") || k === "maturity_date"
+          ? "date"
+          : k === "color"
+            ? "color"
+            : k === "note"
+              ? "textarea"
+              : "text",
+      required: k === "name" || k.endsWith("_on"),
+    };
+  });
+  async function submit(body) {
+    const path = "/fintrack/" + collection;
+    const saved = await api(
+      record.id ? path + "/" + record.id : path,
+      record.id ? "PATCH" : collection === "budgets" ? "PUT" : "POST",
+      record.id ? { original: query.data.item, changes: body } : body,
+      ...(!record.id && requestKey ? [undefined, { "Idempotency-Key": requestKey }] : []),
+    );
+    const ids = [
+      ...new Set(
+        [query.data.item, saved]
+          .flatMap((r) => [r.account_id, r.from_account_id, r.to_account_id])
+          .filter(Boolean),
+      ),
+    ];
+    const balances = collection === "accounts" ? [saved] : [];
+    let balance_warning;
+    for (const id of ids) {
+      try {
+        balances.push(await api("/fintrack/accounts/" + id));
+      } catch {
+        balance_warning = "Record saved. Balance refresh unavailable.";
+      }
+    }
+    onSaved({ collection, record: saved, balances, balance_warning });
+  }
+  return (
+    <EntryForm
+      fields={fields}
+      item={query.data.item}
+      submitLabel="Save"
+      onSubmit={submit}
+      onCancel={onCancel}
+    />
+  );
+}
+export default function MoneyWidget({ requestKey, widget, api, onSaved }) {
+  const m = widget.money;
+  const [editing, setEditing] = useState(null);
+  const [draftOpen, setDraftOpen] = useState(true);
+  if (widget.kind === "finance_summary") return <Summary m={m} />;
+  if (widget.kind === "money_saved") return <MoneyConfirmation money={m} />;
+  if (!fieldsByCollection[m.collection]) return null;
+  const editor = (r) => (
+    <Editor
+      requestKey={requestKey}
+      key={r.id}
+      api={api}
+      collection={m.collection}
+      record={r}
+      onSaved={(v) => {
+        setEditing(null);
+        onSaved(v);
+      }}
+      onCancel={() => {
+        setEditing(null);
+        setDraftOpen(false);
+      }}
+    />
+  );
+  if (widget.kind === "draft_entry")
+    return (
+      <section className={card}>
+        <h3>Draft · {m.collection}</h3>
+        {draftOpen ? (
+          editor(m.record)
+        ) : (
+          <button onClick={() => setDraftOpen(true)}>Edit draft</button>
+        )}
+      </section>
+    );
+  return (
+    <section className={card}>
+      <h3>
+        {m.collection} · {m.total} matching
+      </h3>
+      {m.confirmation && <MoneyConfirmation money={m.confirmation} />}
+      {(m.records ?? []).map((r) => (
+        <div key={r.id}>
+          {describe(r)}{" "}
+          {editing === r.id ? editor(r) : <button onClick={() => setEditing(r.id)}>Edit</button>}
+        </div>
+      ))}
+    </section>
+  );
+}

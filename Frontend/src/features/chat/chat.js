@@ -10,11 +10,25 @@ let counter = 0;
 /** A chat message: role is "user" or "assistant"; actions are changes the agent made. */
 export function makeMessage(role, text, actions = [], widgets = []) {
   counter += 1;
-  return { id: Date.now().toString(36) + counter, role, text, actions, widgets };
+  return {
+    id: globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + counter,
+    role,
+    text,
+    actions,
+    widgets,
+  };
 }
 
 /** The part of the conversation the server needs: roles and text only. */
-export const toHistory = (messages) => messages.map(({ role, text }) => ({ role, text }));
+export const toHistory = (messages) =>
+  messages.map(({ role, text, savedRecords }) => ({
+    role,
+    text: savedRecords?.length
+      ? text.slice(0, 1400) +
+        "\nSaved in chat (record data): " +
+        JSON.stringify(savedRecords.slice(-3)).slice(0, 2400)
+      : text,
+  }));
 
 /** Reads the saved conversation (or [] when there is none or it is damaged). */
 export function loadMessages(storage) {
@@ -26,6 +40,7 @@ export function loadMessages(storage) {
       .map((m) => ({
         id: String(m.id ?? ""),
         role: m.role,
+        savedRecords: Array.isArray(m.savedRecords) ? m.savedRecords : [],
         text: m.text,
         actions: Array.isArray(m.actions) ? m.actions : [],
         widgets: m.widgets ?? (m.widget ? [m.widget] : []),
