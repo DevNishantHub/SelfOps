@@ -864,10 +864,15 @@
   background: #dc1639;
   color: white;
 }
-:is(.raised-card, .panel, .category-tools, .calendar-panel, .workspace .signin article,
+:is(.raised-card:not(.fintrack-dashboard-card), .panel, .category-tools, .calendar-panel, .workspace .signin article,
     .public-home .chart-preview, .public-home .task-preview, dialog.delete-card, dialog.modal) {
   border: 1px solid #dc1639;
   box-shadow: 0 3px 0 #83162a, 0 8px 16px -6px rgb(0 0 0 / 35%);
+}
+
+.fintrack-dashboard-card {
+  border: 2px solid white;
+  box-shadow: none;
 }
 
 .workspace-grid {

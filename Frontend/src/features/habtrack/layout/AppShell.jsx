@@ -11,7 +11,7 @@ const NAV = [
   { label: "Dashboard", href: "/dashboard", icon: "home", exact: true },
   { label: "Tasks", href: "/dashboard/tasks", icon: "tasks" },
   { label: "Calendar", icon: "calendar", href: "/dashboard/calendar" },
-  { label: "FinTrack", icon: "wallet", soon: true },
+  { label: "FinTrack", icon: "wallet", href: "/dashboard/fintrack" },
   { label: "Chat Agent", icon: "chat", href: "/dashboard/chat" },
 ];
 

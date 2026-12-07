@@ -21,6 +21,7 @@ import (
 	"github.com/DevNishantHub/SelfOps/Backend/internal/auth"
 	"github.com/DevNishantHub/SelfOps/Backend/internal/chat"
 	"github.com/DevNishantHub/SelfOps/Backend/internal/database"
+	"github.com/DevNishantHub/SelfOps/Backend/internal/fintrack"
 	"github.com/DevNishantHub/SelfOps/Backend/internal/habtrack"
 	"github.com/DevNishantHub/SelfOps/Backend/internal/health"
 	"github.com/DevNishantHub/SelfOps/Backend/internal/httpx"
@@ -84,6 +85,7 @@ func run() error {
 			http.Error(w, "database unavailable", http.StatusServiceUnavailable)
 		}
 		mux.HandleFunc("/habtrack/", unavailable)
+		mux.HandleFunc("/fintrack/", unavailable)
 		mux.HandleFunc("/chat/", unavailable)
 	} else {
 		db, err := sql.Open("pgx", databaseURL)
@@ -112,6 +114,10 @@ func run() error {
 		private := http.NewServeMux()
 		habtrack.NewHandler(store).Register(private)
 		mux.Handle("/habtrack/", login.Protect(private))
+
+		financePrivate := http.NewServeMux()
+		fintrack.NewHandler(fintrack.NewPostgresStore(db)).Register(financePrivate)
+		mux.Handle("/fintrack/", login.Protect(financePrivate))
 
 		// Chat agent: needs a Gemini API key; without one, /chat/status says it is off.
 		chatHandler := &chat.Handler{Model: env("GEMINI_MODEL", defaultGeminiModel)}

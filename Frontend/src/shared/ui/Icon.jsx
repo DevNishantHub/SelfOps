@@ -16,6 +16,12 @@ const PATHS = {
   sparkles:
     "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z",
   refresh: "M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7",
+  edit: "M4 20h4L19 9l-4-4L4 16zM13 7l4 4",
+  trash: "M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10 11v6M14 11v6",
+  bank: "M3 10l9-6 9 6M5 10v8M9 10v8M15 10v8M19 10v8M3 20h18",
+  chart: "M12 3v9h9A9 9 0 1 1 12 3zM15 3.5A9 9 0 0 1 20.5 9H15z",
+  trend: "M3 17l6-6 4 4 8-8M15 7h6v6",
+  tag: "M3 12V4h8l10 10-8 8zM7.5 8.5h.01",
 };
 
 export default function Icon({ name, className = "size-5" }) {

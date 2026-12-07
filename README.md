@@ -2,7 +2,7 @@
 
 SelfOps is an early-stage project for managing personal finances and recurring tasks in one place. It is a single-owner app: one Google account signs in, and everything else stays closed.
 
-**What works today:** HabTrack, with tasks (daily, weekly and long term), repeating tasks, categories, status tracking, a dashboard, and a deadline calendar. **Planned:** FinTrack (income, expenses, savings, investments) and a Chat Agent that works with both through conversation.
+**What works today:** HabTrack, with tasks (daily, weekly and long term), repeating tasks, categories, status tracking, a dashboard, and a deadline calendar; FinTrack, with a money dashboard and pages for income, money in, expenses, investments, savings, bank accounts and expense categories; and a Chat Agent for tasks.
 
 | Part | Stack |
 | --- | --- |
@@ -52,7 +52,7 @@ npm ci
 npm run dev
 ```
 
-Open [localhost:5173](http://localhost:5173/). Vite proxies `/auth/` and `/habtrack/` to the API on port 8080, so the browser only talks to one origin.
+Open [localhost:5173](http://localhost:5173/). Vite proxies `/auth/`, `/habtrack/`, `/fintrack/` and `/chat/` to the API on port 8080, so the browser only talks to one origin.
 
 ## Google sign-in
 
@@ -110,6 +110,43 @@ A `daily` or `weekly` task with `repeat_timezone` (an IANA name such as `Asia/Ko
 curl -H "Authorization: Bearer $ACCESS_TOKEN" -X POST localhost:8080/habtrack/tasks \
   -d "{\"title\":\"Read 20 pages\",\"type\":\"daily\",\"deadline\":\"$(date -u -d '+1 day' +%FT%TZ)\"}"
 ```
+
+## FinTrack
+
+The **FinTrack** page (`/dashboard/fintrack`) is a dashboard only. Choose a period (today, this week, this month, this year, all time, or custom days; kept in the address bar) and it shows:
+
+- **Where your money went**: a big donut splitting money in into expenses, investments, savings and what is left over (and a warning if you spent more than came in).
+- **Total money** (earned plus other money in), **total expense** and a **rough average monthly expense** (the last 12 months, counted from your first expense; it ignores the chosen period).
+- **Spending by category**: a pie by the categories you create.
+- **Money in the bank**: the total and each account's balance, plus the latest value of investments.
+
+Everything is entered on its own page, reached from the tabs at the top of FinTrack:
+
+| Page | What you enter |
+| --- | --- |
+| Income | Money you earn (salary, freelance...) |
+| Money in | Money that is not earnings (gifts, refunds, cashback...) |
+| Expenses | What you spent, with an optional category |
+| Investments | Amounts invested, with an optional current value to see gain or loss |
+| Savings | Amounts set aside, optionally into an account |
+| Accounts | Bank accounts, cash and wallets with their balances (you keep these up to date; they are not calculated from the other pages) |
+| Categories | The groups for expenses, each with an optional color |
+
+Amounts are in rupees in the screens and stored as whole **paise** (`amount_minor`), so sums are exact. Dates are plain `YYYY-MM-DD` days.
+
+### FinTrack API
+
+All routes are under `/fintrack` and need a token. Each collection (`categories`, `accounts`, `income`, `expenses`, `investments`, `savings`) has the same four routes:
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/fintrack/{collection}` | List, newest first; total in `X-Total-Count`. Filters: `from`, `to` (inclusive days), `limit` (default 50, max 200), `offset`, plus `category_id` (expenses), `account_id` (savings), `kind=earned\|other` (income), `type` (investments) |
+| `POST` | `/fintrack/{collection}` | Create |
+| `PUT` | `/fintrack/{collection}/{id}` | Replace every editable field |
+| `DELETE` | `/fintrack/{collection}/{id}` | Delete (expenses keep going without a deleted category; savings without a deleted account) |
+| `GET` | `/fintrack/summary` | Dashboard totals for `from`/`to` (none = all time). `today` is your date, used for the monthly average |
+
+Fields: income `kind` (`earned` or `other`), `source`, `amount_minor`, `received_on`, `note`; expense `category_id` (or null), `amount_minor`, `spent_on`, `note`; investment `name`, `type` (`stocks`, `mutual_fund`, `fixed_deposit`, `gold`, `crypto`, `real_estate`, `retirement`, `other`), `amount_minor`, `current_value_minor` (or null), `invested_on`, `note`; saving `account_id` (or null), `amount_minor`, `saved_on`, `note`; account `name`, `kind` (`bank`, `cash`, `wallet`, `other`), `balance_minor`; category `name`, `color` (`#rrggbb` or null).
 
 ## Chat Agent
 

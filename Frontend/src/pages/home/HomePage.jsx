@@ -32,9 +32,7 @@ export default function HomePage() {
             <img src="/selfops-logo.svg" width="145" alt="SelfOps home" />
           </a>
           <nav aria-label="Features" className="flex gap-6 text-sm font-semibold sm:gap-8">
-            <span aria-disabled="true" title="FinTrack is coming soon" className="opacity-50">
-              FinTrack
-            </span>
+            <a href="/dashboard/fintrack">FinTrack</a>
             <a href="/dashboard">HabTrack</a>
           </nav>
         </div>

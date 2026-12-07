@@ -9,7 +9,7 @@ const api = "http://127.0.0.1:8080";
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
-    proxy: { "/auth/": api, "/habtrack/": api, "/chat/": api },
+    proxy: { "/auth/": api, "/habtrack/": api, "/fintrack/": api, "/chat/": api },
   },
   test: {
     environment: "jsdom",

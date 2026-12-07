@@ -85,6 +85,14 @@ export function matchRoute(pathname) {
     "/dashboard/chat": app("chat"),
     "/dashboard/tasks": app("tasks"),
     "/dashboard/tasks/new": app("task-new"),
+    "/dashboard/fintrack": app("fintrack"),
+    "/dashboard/fintrack/income": app("fin-income"),
+    "/dashboard/fintrack/money-in": app("fin-money-in"),
+    "/dashboard/fintrack/expenses": app("fin-expenses"),
+    "/dashboard/fintrack/investments": app("fin-investments"),
+    "/dashboard/fintrack/savings": app("fin-savings"),
+    "/dashboard/fintrack/accounts": app("fin-accounts"),
+    "/dashboard/fintrack/categories": app("fin-categories"),
   };
   if (fixed[path]) return fixed[path];
   const detail = path.match(/^\/dashboard\/tasks\/(\d+)$/);

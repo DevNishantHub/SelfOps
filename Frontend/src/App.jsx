@@ -2,6 +2,14 @@ import { useEffect } from "react";
 import Login from "./features/auth/Login.jsx";
 import { useSession } from "./features/auth/useSession.js";
 import ChatPage from "./features/chat/ChatPage.jsx";
+import AccountsPage from "./features/fintrack/accounts/AccountsPage.jsx";
+import CategoriesPage from "./features/fintrack/categories/CategoriesPage.jsx";
+import FinDashboard from "./features/fintrack/dashboard/FinDashboard.jsx";
+import ExpensesPage from "./features/fintrack/expenses/ExpensesPage.jsx";
+import IncomePage from "./features/fintrack/income/IncomePage.jsx";
+import InvestmentsPage from "./features/fintrack/investments/InvestmentsPage.jsx";
+import MoneyInPage from "./features/fintrack/money-in/MoneyInPage.jsx";
+import SavingsPage from "./features/fintrack/savings/SavingsPage.jsx";
 import Calendar from "./features/habtrack/calendar/Calendar.jsx";
 import AppShell from "./features/habtrack/layout/AppShell.jsx";
 import DashboardPage from "./features/habtrack/overview/DashboardPage.jsx";
@@ -22,11 +30,33 @@ const TITLES = {
   "task-edit": "Edit task",
   calendar: "Calendar",
   chat: "Chat Agent",
+  fintrack: "FinTrack",
+  "fin-income": "Income",
+  "fin-money-in": "Money in",
+  "fin-expenses": "Expenses",
+  "fin-investments": "Investments",
+  "fin-savings": "Savings",
+  "fin-accounts": "Accounts",
+  "fin-categories": "Categories",
   "not-found": "Page not found",
+};
+
+// FinTrack pages: each takes { token, signOut }.
+const FINTRACK_PAGES = {
+  fintrack: FinDashboard,
+  "fin-income": IncomePage,
+  "fin-money-in": MoneyInPage,
+  "fin-expenses": ExpensesPage,
+  "fin-investments": InvestmentsPage,
+  "fin-savings": SavingsPage,
+  "fin-accounts": AccountsPage,
+  "fin-categories": CategoriesPage,
 };
 
 /** The page for a signed-in route. */
 function AppPage({ route, token, signOut, search }) {
+  const FinPage = FINTRACK_PAGES[route.name];
+  if (FinPage) return <FinPage token={token} signOut={signOut} />;
   switch (route.name) {
     case "dashboard":
       return <DashboardPage token={token} signOut={signOut} />;

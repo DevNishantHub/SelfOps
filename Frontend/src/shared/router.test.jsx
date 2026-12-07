@@ -19,6 +19,27 @@ describe("matchRoute", () => {
       params: { id: "12" },
     });
   });
+  it("knows every FinTrack page", () => {
+    expect(matchRoute("/dashboard/fintrack")).toMatchObject({ name: "fintrack", private: true });
+    for (const page of [
+      "income",
+      "money-in",
+      "expenses",
+      "investments",
+      "savings",
+      "accounts",
+      "categories",
+    ]) {
+      expect(matchRoute(`/dashboard/fintrack/${page}/`)).toMatchObject({
+        name: "fin-" + page,
+        private: true,
+      });
+    }
+    expect(matchRoute("/dashboard/fintrack/nope")).toMatchObject({
+      name: "not-found",
+      private: true,
+    });
+  });
   it("knows the chat page", () => {
     expect(matchRoute("/dashboard/chat")).toMatchObject({ name: "chat", private: true });
   });
