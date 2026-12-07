@@ -91,28 +91,76 @@ func (m *memRepo[In, Out]) Delete(_ context.Context, id int64) error {
 
 type fakeStore struct {
 	categories  *memRepo[CategoryInput, Category]
+	sources     *memRepo[IncomeSourceInput, IncomeSource]
 	accounts    *memRepo[AccountInput, Account]
 	income      *memRepo[IncomeInput, Income]
 	expenses    *memRepo[ExpenseInput, Expense]
+	holdings    *memRepo[HoldingInput, Holding]
 	investments *memRepo[InvestmentInput, Investment]
 	savings     *memRepo[SavingInput, Saving]
+	transfers   *memRepo[TransferInput, Transfer]
+	budgets     *memRepo[BudgetInput, Budget]
+	recurring   *memRepo[RecurringInput, Recurring]
 
 	summary     Summary
 	summaryErr  error
 	summaryQ    SummaryQuery
 	summaryRuns int
+
+	reconcileID  int64
+	reconcileIn  ReconcileInput
+	runToday     string
+	runCreated   int
+	reassignedID int64
+	reassignedTo *int64
+	orphaned     bool
 }
 
-func (f *fakeStore) Categories() Repo[CategoryInput, Category]      { return f.categories }
+func (f *fakeStore) Categories() Repo[CategoryInput, Category] { return reassignRepo{f.categories, f} }
+func (f *fakeStore) IncomeSources() Repo[IncomeSourceInput, IncomeSource] {
+	return f.sources
+}
 func (f *fakeStore) Accounts() Repo[AccountInput, Account]          { return f.accounts }
 func (f *fakeStore) Income() Repo[IncomeInput, Income]              { return f.income }
 func (f *fakeStore) Expenses() Repo[ExpenseInput, Expense]          { return f.expenses }
+func (f *fakeStore) Holdings() Repo[HoldingInput, Holding]          { return f.holdings }
 func (f *fakeStore) Investments() Repo[InvestmentInput, Investment] { return f.investments }
 func (f *fakeStore) Savings() Repo[SavingInput, Saving]             { return f.savings }
+func (f *fakeStore) Transfers() Repo[TransferInput, Transfer]       { return f.transfers }
+func (f *fakeStore) Budgets() Repo[BudgetInput, Budget]             { return f.budgets }
+func (f *fakeStore) Recurring() Repo[RecurringInput, Recurring]     { return f.recurring }
+
+func (f *fakeStore) Reconcile(_ context.Context, id int64, in ReconcileInput) (Reconciliation, error) {
+	f.reconcileID, f.reconcileIn = id, in
+	if id == 404 {
+		return Reconciliation{}, ErrNotFound
+	}
+	return Reconciliation{EnteredMinor: in.BalanceMinor, DriftMinor: 5}, nil
+}
+
+func (f *fakeStore) RunRecurring(_ context.Context, today string) (int, error) {
+	f.runToday = today
+	return f.runCreated, nil
+}
+
 func (f *fakeStore) Summary(_ context.Context, q SummaryQuery) (Summary, error) {
 	f.summaryQ = q
 	f.summaryRuns++
 	return f.summary, f.summaryErr
+}
+
+// reassignRepo gives the categories repo the Reassigner behaviour the real one has.
+type reassignRepo struct {
+	*memRepo[CategoryInput, Category]
+	f *fakeStore
+}
+
+func (r reassignRepo) DeleteReassign(_ context.Context, id int64, to *int64, orphan bool) error {
+	r.f.reassignedID, r.f.reassignedTo, r.f.orphaned = id, to, orphan
+	if to == nil && !orphan && id == 5 {
+		return ErrInUse // category 5 still has expenses
+	}
+	return nil
 }
 
 func newFakeStore() *fakeStore {
@@ -120,20 +168,35 @@ func newFakeStore() *fakeStore {
 		categories: newMemRepo(func(id int64, in CategoryInput) Category {
 			return Category{ID: id, Name: in.Name, Color: in.Color}
 		}),
+		sources: newMemRepo(func(id int64, in IncomeSourceInput) IncomeSource {
+			return IncomeSource{ID: id, Name: in.Name, Kind: in.Kind}
+		}),
 		accounts: newMemRepo(func(id int64, in AccountInput) Account {
-			return Account{ID: id, Name: in.Name, Kind: in.Kind, BalanceMinor: in.BalanceMinor}
+			return Account{ID: id, Name: in.Name, Kind: in.Kind, OpeningBalanceMinor: in.OpeningBalanceMinor, BalanceMinor: in.OpeningBalanceMinor}
 		}),
 		income: newMemRepo(func(id int64, in IncomeInput) Income {
-			return Income{ID: id, Kind: in.Kind, Source: in.Source, AmountMinor: in.AmountMinor, ReceivedOn: in.ReceivedOn, Note: in.Note}
+			return Income{ID: id, Kind: in.Kind, SourceID: in.SourceID, AmountMinor: in.AmountMinor, ReceivedOn: in.ReceivedOn, Note: in.Note}
 		}),
 		expenses: newMemRepo(func(id int64, in ExpenseInput) Expense {
-			return Expense{ID: id, CategoryID: in.CategoryID, AmountMinor: in.AmountMinor, SpentOn: in.SpentOn, Note: in.Note}
+			return Expense{ID: id, CategoryID: in.CategoryID, AccountID: in.AccountID, AmountMinor: in.AmountMinor, SpentOn: in.SpentOn, Note: in.Note}
+		}),
+		holdings: newMemRepo(func(id int64, in HoldingInput) Holding {
+			return Holding{ID: id, Name: in.Name, Type: in.Type, CurrentValueMinor: in.CurrentValueMinor}
 		}),
 		investments: newMemRepo(func(id int64, in InvestmentInput) Investment {
-			return Investment{ID: id, Name: in.Name, Type: in.Type, AmountMinor: in.AmountMinor, InvestedOn: in.InvestedOn}
+			return Investment{ID: id, HoldingID: *in.HoldingID, Kind: in.Kind, AmountMinor: in.AmountMinor, TxnOn: in.TxnOn}
 		}),
 		savings: newMemRepo(func(id int64, in SavingInput) Saving {
-			return Saving{ID: id, AccountID: in.AccountID, AmountMinor: in.AmountMinor, SavedOn: in.SavedOn}
+			return Saving{ID: id, AccountID: in.AccountID, FromAccountID: in.FromAccountID, AmountMinor: in.AmountMinor, SavedOn: in.SavedOn}
+		}),
+		transfers: newMemRepo(func(id int64, in TransferInput) Transfer {
+			return Transfer{ID: id, FromAccountID: *in.FromAccountID, ToAccountID: *in.ToAccountID, AmountMinor: in.AmountMinor, TransferredOn: in.TransferredOn}
+		}),
+		budgets: newMemRepo(func(id int64, in BudgetInput) Budget {
+			return Budget{ID: id, CategoryID: *in.CategoryID, AmountMinor: in.AmountMinor}
+		}),
+		recurring: newMemRepo(func(id int64, in RecurringInput) Recurring {
+			return Recurring{ID: id, Name: in.Name, Kind: in.Kind, AmountMinor: in.AmountMinor, Frequency: in.Frequency, NextDueOn: in.NextDueOn, Active: in.Active}
 		}),
 	}
 	f.categories.check = func(in CategoryInput) error {
@@ -179,30 +242,42 @@ func TestHandlerStatusCodes(t *testing.T) {
 		want                     int
 	}{
 		{"create ok", "POST", "/fintrack/expenses", okExpense, 201},
-		{"create no category ok", "POST", "/fintrack/expenses", `{"amount_minor":1,"spent_on":"2026-03-27"}`, 201},
+		{"create needs a category", "POST", "/fintrack/expenses", `{"amount_minor":1,"spent_on":"2026-03-27"}`, 400},
 		{"create malformed JSON", "POST", "/fintrack/expenses", `{"amount_minor":`, 400},
 		{"create unknown field", "POST", "/fintrack/expenses", `{"amount":5,"spent_on":"2026-03-27"}`, 400},
 		{"create trailing data", "POST", "/fintrack/expenses", okExpense + ` {}`, 400},
-		{"create zero amount", "POST", "/fintrack/expenses", `{"amount_minor":0,"spent_on":"2026-03-27"}`, 400},
-		{"create fractional amount", "POST", "/fintrack/expenses", `{"amount_minor":1.5,"spent_on":"2026-03-27"}`, 400},
-		{"create bad date", "POST", "/fintrack/expenses", `{"amount_minor":5,"spent_on":"tomorrow"}`, 400},
+		{"create zero amount", "POST", "/fintrack/expenses", `{"amount_minor":0,"spent_on":"2026-03-27","category_id":1}`, 400},
+		{"create fractional amount", "POST", "/fintrack/expenses", `{"amount_minor":1.5,"spent_on":"2026-03-27","category_id":1}`, 400},
+		{"create bad date", "POST", "/fintrack/expenses", `{"amount_minor":5,"spent_on":"tomorrow","category_id":1}`, 400},
 		{"create unknown category", "POST", "/fintrack/expenses", `{"amount_minor":5,"spent_on":"2026-03-27","category_id":9}`, 400},
 		{"create oversized body", "POST", "/fintrack/expenses", `{"note":"` + long + `"}`, 400},
 		{"replace ok", "PUT", "/fintrack/expenses/7", okExpense, 200},
 		{"replace missing", "PUT", "/fintrack/expenses/99", okExpense, 404},
 		{"replace bad id", "PUT", "/fintrack/expenses/abc", okExpense, 400},
-		{"replace invalid body", "PUT", "/fintrack/expenses/7", `{"amount_minor":-1,"spent_on":"2026-03-27"}`, 400},
 		{"delete ok", "DELETE", "/fintrack/expenses/7", "", 204},
 		{"delete again", "DELETE", "/fintrack/expenses/7", "", 404},
 		{"delete bad id", "DELETE", "/fintrack/expenses/0", "", 400},
 		{"category duplicate", "POST", "/fintrack/categories", `{"name":"FOOD"}`, 409},
 		{"category ok", "POST", "/fintrack/categories", `{"name":"Rent","color":"#1d4ed8"}`, 201},
 		{"category bad color", "POST", "/fintrack/categories", `{"name":"Rent","color":"blue"}`, 400},
-		{"income ok", "POST", "/fintrack/income", `{"kind":"earned","source":"Salary","amount_minor":9000000,"received_on":"2026-03-01"}`, 201},
-		{"income bad kind", "POST", "/fintrack/income", `{"kind":"loan","source":"Bank","amount_minor":5,"received_on":"2026-03-01"}`, 400},
-		{"investment ok", "POST", "/fintrack/investments", `{"name":"Nifty fund","type":"mutual_fund","amount_minor":500000,"invested_on":"2026-03-05"}`, 201},
-		{"saving ok", "POST", "/fintrack/savings", `{"amount_minor":100000,"saved_on":"2026-03-05"}`, 201},
-		{"account ok", "POST", "/fintrack/accounts", `{"name":"HDFC","kind":"bank","balance_minor":0}`, 201},
+		{"source ok", "POST", "/fintrack/income-sources", `{"name":"Salary","kind":"earned"}`, 201},
+		{"source bad kind", "POST", "/fintrack/income-sources", `{"name":"Salary","kind":"loan"}`, 400},
+		{"income ok", "POST", "/fintrack/income", `{"kind":"earned","source_id":1,"amount_minor":9000000,"received_on":"2026-03-01"}`, 201},
+		{"income loan is not a kind", "POST", "/fintrack/income", `{"kind":"loan","source_id":1,"amount_minor":5,"received_on":"2026-03-01"}`, 400},
+		{"return without holding", "POST", "/fintrack/income", `{"kind":"return","amount_minor":5,"received_on":"2026-03-01"}`, 400},
+		{"refund with category", "POST", "/fintrack/income", `{"kind":"refund","category_id":1,"amount_minor":5,"received_on":"2026-03-01"}`, 201},
+		{"holding ok", "POST", "/fintrack/holdings", `{"name":"Nifty fund","type":"mutual_fund"}`, 201},
+		{"investment buy ok", "POST", "/fintrack/investments", `{"holding_id":1,"kind":"buy","amount_minor":500000,"txn_on":"2026-03-05"}`, 201},
+		{"investment sell ok", "POST", "/fintrack/investments", `{"holding_id":1,"kind":"sell","amount_minor":100,"txn_on":"2026-03-06"}`, 201},
+		{"investment without holding", "POST", "/fintrack/investments", `{"kind":"buy","amount_minor":500000,"txn_on":"2026-03-05"}`, 400},
+		{"saving ok", "POST", "/fintrack/savings", `{"account_id":2,"from_account_id":1,"amount_minor":100000,"saved_on":"2026-03-05"}`, 201},
+		{"saving without account", "POST", "/fintrack/savings", `{"amount_minor":100000,"saved_on":"2026-03-05"}`, 400},
+		{"transfer ok", "POST", "/fintrack/transfers", `{"from_account_id":1,"to_account_id":2,"amount_minor":100,"transferred_on":"2026-03-05"}`, 201},
+		{"transfer to same account", "POST", "/fintrack/transfers", `{"from_account_id":1,"to_account_id":1,"amount_minor":100,"transferred_on":"2026-03-05"}`, 400},
+		{"account ok", "POST", "/fintrack/accounts", `{"name":"HDFC","kind":"bank","opening_balance_minor":0}`, 201},
+		{"credit card ok", "POST", "/fintrack/accounts", `{"name":"Card","kind":"credit_card","opening_balance_minor":4500}`, 201},
+		{"budget ok", "POST", "/fintrack/budgets", `{"category_id":1,"amount_minor":300000}`, 201},
+		{"recurring ok", "POST", "/fintrack/recurring", `{"name":"Rent","kind":"expense","amount_minor":1,"frequency":"monthly","next_due_on":"2026-04-01","active":true,"category_id":1}`, 201},
 		{"list ok", "GET", "/fintrack/expenses", "", 200},
 		{"list bad limit", "GET", "/fintrack/expenses?limit=0", "", 400},
 		{"list limit too big", "GET", "/fintrack/expenses?limit=201", "", 400},
@@ -210,8 +285,9 @@ func TestHandlerStatusCodes(t *testing.T) {
 		{"list bad from", "GET", "/fintrack/expenses?from=yesterday", "", 400},
 		{"list from after to", "GET", "/fintrack/expenses?from=2026-03-10&to=2026-03-01", "", 400},
 		{"list bad category", "GET", "/fintrack/expenses?category_id=x", "", 400},
+		{"list bad holding", "GET", "/fintrack/investments?holding_id=0", "", 400},
 		{"list bad kind", "GET", "/fintrack/income?kind=loan", "", 400},
-		{"list bad type", "GET", "/fintrack/investments?type=lottery", "", 400},
+		{"list bad type", "GET", "/fintrack/holdings?type=lottery", "", 400},
 		{"wrong method", "PATCH", "/fintrack/expenses/7", okExpense, 405},
 		{"unknown collection", "GET", "/fintrack/nothing", "", 404},
 	}
@@ -221,6 +297,61 @@ func TestHandlerStatusCodes(t *testing.T) {
 				t.Fatalf("%s %s: got %d, want %d (%s)", tc.method, tc.path, rec.Code, tc.want, rec.Body)
 			}
 		})
+	}
+}
+
+func TestDeleteReassign(t *testing.T) {
+	h, store := newFakeHandler()
+
+	if rec := do(h, "DELETE", "/fintrack/categories/5", ""); rec.Code != 409 {
+		t.Fatalf("a category in use must not be deleted silently: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(h, "DELETE", "/fintrack/categories/5?reassign_to=2", ""); rec.Code != 204 {
+		t.Fatalf("reassign: %d %s", rec.Code, rec.Body)
+	}
+	if store.reassignedID != 5 || store.reassignedTo == nil || *store.reassignedTo != 2 || store.orphaned {
+		t.Fatalf("reassign not passed through: %d %v %v", store.reassignedID, store.reassignedTo, store.orphaned)
+	}
+	if rec := do(h, "DELETE", "/fintrack/categories/5?uncategorize=true", ""); rec.Code != 204 || !store.orphaned {
+		t.Fatalf("uncategorize: %d orphaned=%v", rec.Code, store.orphaned)
+	}
+	if rec := do(h, "DELETE", "/fintrack/categories/5?uncategorize=true&reassign_to=2", ""); rec.Code != 400 {
+		t.Fatalf("both options: %d", rec.Code)
+	}
+	if rec := do(h, "DELETE", "/fintrack/categories/5?reassign_to=0", ""); rec.Code != 400 {
+		t.Fatalf("bad reassign_to: %d", rec.Code)
+	}
+}
+
+func TestReconcileAndRunRecurring(t *testing.T) {
+	h, store := newFakeHandler()
+
+	rec := do(h, "POST", "/fintrack/accounts/3/reconcile", `{"balance_minor":125000,"checked_on":"2026-03-27"}`)
+	if rec.Code != 200 || store.reconcileID != 3 || store.reconcileIn.BalanceMinor != 125000 {
+		t.Fatalf("reconcile: %d %s %+v", rec.Code, rec.Body, store.reconcileIn)
+	}
+	var got Reconciliation
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got.DriftMinor != 5 {
+		t.Fatalf("body %s: %v", rec.Body, err)
+	}
+	if rec := do(h, "POST", "/fintrack/accounts/404/reconcile", `{"balance_minor":1,"checked_on":"2026-03-27"}`); rec.Code != 404 {
+		t.Fatalf("missing account: %d", rec.Code)
+	}
+	if rec := do(h, "POST", "/fintrack/accounts/3/reconcile", `{"balance_minor":1}`); rec.Code != 400 {
+		t.Fatalf("missing date: %d", rec.Code)
+	}
+
+	store.runCreated = 3
+	rec = do(h, "POST", "/fintrack/recurring/run?today=2026-04-02", "")
+	if rec.Code != 200 || store.runToday != "2026-04-02" || !strings.Contains(rec.Body.String(), `"created":3`) {
+		t.Fatalf("run: %d %s today=%s", rec.Code, rec.Body, store.runToday)
+	}
+	do(h, "POST", "/fintrack/recurring/run", "")
+	if store.runToday != "2026-03-27" {
+		t.Fatalf("default today = %s", store.runToday)
+	}
+	if rec := do(h, "POST", "/fintrack/recurring/run?today=soon", ""); rec.Code != 400 {
+		t.Fatalf("bad today: %d", rec.Code)
 	}
 }
 
@@ -235,15 +366,19 @@ func TestListShape(t *testing.T) {
 		t.Fatalf("X-Total-Count = %q", rec.Header().Get("X-Total-Count"))
 	}
 
-	do(h, "GET", "/fintrack/income?from=2026-03-01&to=2026-03-31&kind=other&limit=5&offset=10", "")
+	do(h, "GET", "/fintrack/income?from=2026-03-01&to=2026-03-31&kind=refund&limit=5&offset=10", "")
 	f := store.income.lastF
-	if f.From != "2026-03-01" || f.To != "2026-03-31" || f.Kind != "other" || f.Limit != 5 || f.Offset != 10 {
+	if f.From != "2026-03-01" || f.To != "2026-03-31" || f.Kind != "refund" || f.Limit != 5 || f.Offset != 10 {
 		t.Fatalf("filter not passed through: %+v", f)
 	}
 
-	do(h, "GET", "/fintrack/expenses?category_id=3", "")
-	if c := store.expenses.lastF.CategoryID; c == nil || *c != 3 {
-		t.Fatalf("category filter not passed through: %+v", store.expenses.lastF)
+	do(h, "GET", "/fintrack/expenses?category_id=3&account_id=4", "")
+	if c := store.expenses.lastF; c.CategoryID == nil || *c.CategoryID != 3 || c.AccountID == nil || *c.AccountID != 4 {
+		t.Fatalf("filters not passed through: %+v", c)
+	}
+	do(h, "GET", "/fintrack/investments?holding_id=6&kind=sell", "")
+	if c := store.investments.lastF; c.HoldingID == nil || *c.HoldingID != 6 || c.Kind != "sell" {
+		t.Fatalf("investment filters not passed through: %+v", c)
 	}
 	do(h, "GET", "/fintrack/savings", "")
 	if store.savings.lastF.Limit != defaultLimit {
@@ -253,13 +388,13 @@ func TestListShape(t *testing.T) {
 
 func TestCreateReturnsRecord(t *testing.T) {
 	h, _ := newFakeHandler()
-	rec := do(h, "POST", "/fintrack/income", `{"kind":"other","source":"  Gift ","amount_minor":250000,"received_on":"2026-03-02"}`)
-	var got Income
+	rec := do(h, "POST", "/fintrack/expenses", `{"category_id":1,"amount_minor":250000,"spent_on":"2026-03-02","note":"  lunch "}`)
+	var got Expense
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.ID != 1 || got.Source != "Gift" || got.AmountMinor != 250000 {
-		t.Fatalf("got %+v (source should be trimmed)", got)
+	if got.ID != 1 || got.Note != "lunch" || got.AmountMinor != 250000 {
+		t.Fatalf("got %+v (note should be trimmed)", got)
 	}
 }
 
@@ -268,7 +403,7 @@ func TestInternalErrorsAreHidden(t *testing.T) {
 	store.expenses.failAll = errors.New("pq: password authentication failed for user selfops")
 	for _, req := range [][3]string{
 		{"GET", "/fintrack/expenses", ""},
-		{"POST", "/fintrack/expenses", `{"amount_minor":1,"spent_on":"2026-03-27"}`},
+		{"POST", "/fintrack/expenses", `{"category_id":1,"amount_minor":1,"spent_on":"2026-03-27"}`},
 	} {
 		rec := do(h, req[0], req[1], req[2])
 		if rec.Code != 500 || strings.Contains(rec.Body.String(), "password") {

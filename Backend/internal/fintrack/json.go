@@ -37,6 +37,8 @@ func writeStoreError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "not found")
 	case errors.Is(err, ErrDuplicateName):
 		writeError(w, http.StatusConflict, err.Error())
+	case errors.Is(err, ErrInUse):
+		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, ErrUnknownReference):
 		writeError(w, http.StatusBadRequest, err.Error())
 	default:

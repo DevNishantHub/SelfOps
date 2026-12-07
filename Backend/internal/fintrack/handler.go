@@ -20,25 +20,38 @@ func NewHandler(store Store) *Handler {
 
 // Register adds every FinTrack route to mux. All routes live under /fintrack.
 //
-// Each of the six record collections has the same four routes (list, create,
-// replace, delete):
+// Each record collection has the same four routes (list, create, replace,
+// delete):
 //
 //	GET    /fintrack/{collection}        list (filters: see parseFilter); total in X-Total-Count
 //	POST   /fintrack/{collection}        create
 //	PUT    /fintrack/{collection}/{id}   replace all fields of one record
 //	DELETE /fintrack/{collection}/{id}   delete
 //
-// where {collection} is one of: categories, accounts, income, expenses,
-// investments, savings. Plus the dashboard:
+// where {collection} is one of: categories, income-sources, accounts, income,
+// expenses, holdings, investments (buys and sells), savings, transfers,
+// budgets, recurring. Plus:
 //
-//	GET /fintrack/summary   totals for a period (see summary)
+//	DELETE /fintrack/categories/{id}?reassign_to=3   move expenses to category 3, then delete
+//	DELETE /fintrack/categories/{id}?uncategorize=true   delete, leaving expenses without a category
+//	DELETE /fintrack/income-sources/{id}?reassign_to=3   move income to source 3, then delete
+//	POST   /fintrack/accounts/{id}/reconcile   compare an account with the real balance
+//	POST   /fintrack/recurring/run             create entries for every rule that is due
+//	GET    /fintrack/summary                   the dashboard totals (see summary)
 func (h *Handler) Register(mux *http.ServeMux) {
 	mount(mux, "categories", h.store.Categories())
+	mount(mux, "income-sources", h.store.IncomeSources())
 	mount(mux, "accounts", h.store.Accounts())
 	mount(mux, "income", h.store.Income())
 	mount(mux, "expenses", h.store.Expenses())
+	mount(mux, "holdings", h.store.Holdings())
 	mount(mux, "investments", h.store.Investments())
 	mount(mux, "savings", h.store.Savings())
+	mount(mux, "transfers", h.store.Transfers())
+	mount(mux, "budgets", h.store.Budgets())
+	mount(mux, "recurring", h.store.Recurring())
+	mux.HandleFunc("POST /fintrack/accounts/{id}/reconcile", h.reconcile)
+	mux.HandleFunc("POST /fintrack/recurring/run", h.runRecurring)
 	mux.HandleFunc("GET /fintrack/summary", h.summary)
 }
 
@@ -99,7 +112,21 @@ func mount[In interface{ Clean() (In, error) }, Out any](mux *http.ServeMux, nam
 		if !ok {
 			return
 		}
-		if err := repo.Delete(r.Context(), id); err != nil {
+		var err error
+		if rr, can := any(repo).(Reassigner); can {
+			var to *int64
+			if to, err = parseOptionalID(r.URL.Query().Get("reassign_to"), "reassign_to"); err == nil {
+				orphan := r.URL.Query().Get("uncategorize") == "true"
+				if to != nil && orphan {
+					err = invalid("use either reassign_to or uncategorize, not both")
+				} else {
+					err = rr.DeleteReassign(r.Context(), id, to, orphan)
+				}
+			}
+		} else {
+			err = repo.Delete(r.Context(), id)
+		}
+		if err != nil {
 			writeStoreError(w, err)
 			return
 		}
@@ -137,10 +164,11 @@ func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 // values. All are optional:
 //
 //	from=2026-03-01  to=2026-03-31   inclusive dates
-//	category_id=3                    expenses only
-//	account_id=2                     savings only
-//	kind=earned|other                income only
-//	type=stocks|gold|...             investments only
+//	category_id=3                    expenses, refunds
+//	account_id=2                     anything linked to that account
+//	holding_id=4                     investment buys/sells, returns
+//	kind=earned|other|return|refund  income (also: buy|sell for investments; expense|income|investment for recurring)
+//	type=stocks|gold|...             holdings only
 //	limit=50 (max 200)  offset=0
 func parseFilter(r *http.Request) (ListFilter, error) {
 	q := r.URL.Query()
@@ -156,8 +184,11 @@ func parseFilter(r *http.Request) (ListFilter, error) {
 	if f.AccountID, err = parseOptionalID(q.Get("account_id"), "account_id"); err != nil {
 		return f, err
 	}
-	if f.Kind = q.Get("kind"); f.Kind != "" && !oneOf(f.Kind, IncomeKinds) {
-		return f, invalid("kind must be one of: %s", strings.Join(IncomeKinds, ", "))
+	if f.HoldingID, err = parseOptionalID(q.Get("holding_id"), "holding_id"); err != nil {
+		return f, err
+	}
+	if f.Kind = q.Get("kind"); f.Kind != "" && !oneOf(f.Kind, filterKinds) {
+		return f, invalid("kind must be one of: %s", strings.Join(filterKinds, ", "))
 	}
 	if f.Type = q.Get("type"); f.Type != "" && !oneOf(f.Type, InvestmentTypes) {
 		return f, invalid("type must be one of: %s", strings.Join(InvestmentTypes, ", "))
@@ -178,6 +209,9 @@ func parseFilter(r *http.Request) (ListFilter, error) {
 	}
 	return f, nil
 }
+
+// filterKinds is every value the kind filter accepts; each list only uses its own.
+var filterKinds = []string{"earned", "other", "return", "refund", "buy", "sell", "expense", "income", "investment"}
 
 func parseOptionalID(v, field string) (*int64, error) {
 	if v == "" {
@@ -233,4 +267,41 @@ func (h *Handler) summary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s)
+}
+
+// reconcile handles POST /fintrack/accounts/{id}/reconcile.
+func (h *Handler) reconcile(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	in, ok := readInput[ReconcileInput](w, r)
+	if !ok {
+		return
+	}
+	out, err := h.store.Reconcile(r.Context(), id, in)
+	if err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// runRecurring handles POST /fintrack/recurring/run?today=2026-03-27 (today
+// defaults to the server's date). It answers {"created": n}. Running it twice
+// in a row creates nothing the second time.
+func (h *Handler) runRecurring(w http.ResponseWriter, r *http.Request) {
+	today := r.URL.Query().Get("today")
+	if today == "" {
+		today = h.now().Format(dateLayout)
+	} else if err := cleanDate("today", today); err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	n, err := h.store.RunRecurring(r.Context(), today)
+	if err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"created": n})
 }
