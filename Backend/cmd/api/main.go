@@ -118,7 +118,7 @@ func run() error {
 		financeStore := fintrack.NewPostgresStore(db)
 		financePrivate := http.NewServeMux()
 		fintrack.NewHandler(financeStore).Register(financePrivate)
-		mux.Handle("/fintrack/", login.Protect(financePrivate))
+		mux.Handle("/fintrack/", login.Protect(httpx.Once(db, financePrivate)))
 
 		// Chat agent: needs a Gemini API key; without one, /chat/status says it is off.
 		chatHandler := &chat.Handler{Model: env("GEMINI_MODEL", defaultGeminiModel)}
@@ -126,7 +126,7 @@ func run() error {
 			chatHandler.Agent = &chat.Agent{
 				Client: &chat.Client{APIKey: key, Model: chatHandler.Model},
 				Store:  store,
-				// Read-only money questions ("how much did I spend on food?").
+				// FinTrack reads and validated ledger writes.
 				Finance: financeStore,
 			}
 		} else {
@@ -136,7 +136,7 @@ func run() error {
 		chatHandler.Register(chatMux)
 		chatLimiter := httpx.NewLimiter(12, time.Minute) // keeps the free Gemini quota from being burned
 		chatLimiter.TrustProxy = limiter.TrustProxy
-		mux.Handle("/chat/", login.Protect(chatLimiter.Middleware(chatMux)))
+		mux.Handle("/chat/", login.Protect(chatLimiter.Middleware(httpx.Once(db, chatMux))))
 	}
 
 	if dir := env("STATIC_DIR", ""); dir != "" {

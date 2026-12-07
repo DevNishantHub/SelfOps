@@ -14,13 +14,14 @@ export const SIGNED_OUT = "SignedOut";
  */
 export function useApi(token, logout) {
   const request = useCallback(
-    async (path, method = "GET", body, signal) => {
+    async (path, method = "GET", body, signal, headers) => {
       let res;
       try {
         res = await fetch(path.startsWith("/") ? path : "/habtrack/" + path, {
           method,
           signal,
           headers: {
+            ...headers,
             Authorization: "Bearer " + token,
             ...(body !== undefined && { "Content-Type": "application/json" }),
           },
@@ -53,8 +54,8 @@ export function useApi(token, logout) {
         throw Error("The server sent an unreadable response.");
       }
     };
-    const api = async (path, method, body, signal) =>
-      parse(await request(path, method, body, signal));
+    const api = async (path, method, body, signal, headers) =>
+      parse(await request(path, method, body, signal, headers));
     api.paged = async (path, signal) => {
       const res = await request(path, "GET", undefined, signal);
       const items = await parse(res);
