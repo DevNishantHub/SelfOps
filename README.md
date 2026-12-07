@@ -2,7 +2,7 @@
 
 SelfOps is an early-stage project for managing personal finances and recurring tasks in one place. It is a single-owner app: one Google account signs in, and everything else stays closed.
 
-**What works today:** HabTrack, with tasks (daily, weekly and long term), repeating tasks, categories, status tracking, a dashboard, and a deadline calendar; FinTrack, with linked accounts (balances follow your entries), transfers, holdings with buys and sells, budgets, recurring items, net worth and a money dashboard; and a Chat Agent for tasks and money questions.
+**What works today:** HabTrack, with tasks (daily, weekly and long term), repeating tasks, categories, status tracking, a dashboard, and a deadline calendar; FinTrack, with linked accounts (balances follow your entries), transfers, holdings with buys and sells, budgets, recurring items, net worth and a money dashboard; and a Chat Agent for tasks, money entries and financial summaries.
 
 | Part | Stack |
 | --- | --- |
@@ -154,8 +154,11 @@ All routes are under `/fintrack` and need a token. Each collection (`categories`
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/fintrack/{collection}` | List, newest first; total in `X-Total-Count`. Filters: `from`, `to` (inclusive days), `limit` (default 50, max 200), `offset`, plus `category_id`, `account_id` (either side of a transfer or saving), `holding_id`, `kind` (income: `earned\|other\|return\|refund`; investments: `buy\|sell`; sources: `earned\|other`), `type` (holdings) |
+| `GET` | `/fintrack/{collection}/{id}` | Fetch one record, including linked names and computed fields. |
 | `POST` | `/fintrack/{collection}` | Create |
 | `PUT` | `/fintrack/{collection}/{id}` | Replace every editable field |
+| `PATCH` | `/fintrack/{collection}/{id}` | Save edited fields using the original record snapshot and the complete edited input (`original` and `changes`). A stale snapshot returns `409`. |
+| `PUT` | `/fintrack/budgets` | Create or update the budget for the supplied category. |
 | `DELETE` | `/fintrack/{collection}/{id}` | Delete. Something still in use answers `409` (an account with transfers, a holding with buys or sells, a category or source with entries). For categories and sources add `?reassign_to=ID` to move the entries first, or `?uncategorize=true` (categories only) to leave expenses without a category |
 | `POST` | `/fintrack/accounts/{id}/reconcile` | `{"balance_minor": n, "checked_on": "YYYY-MM-DD"}`: compare with the real balance, record the drift, correct the balance |
 | `POST` | `/fintrack/recurring/run` | Create entries for every active rule that is due (`?today=`); idempotent |
@@ -165,15 +168,15 @@ Fields: income `kind`, `source_id` (earned/other), `holding_id` (return), `categ
 
 ## Chat Agent
 
-The **Chat Agent** page (`/dashboard/chat`) lets you manage tasks in plain language: "add a daily task to read 20 pages, repeat every day", "what is overdue?", "mark the thesis task as started". The API runs the conversation with Google Gemini and applies the changes itself through the same rules as the task forms.
+The **Chat Agent** page (`/dashboard/chat`) lets you manage tasks and money records in plain language: "add a daily task to read 20 pages, repeat every day", "what is overdue?", "mark the thesis task as started". The API runs the conversation with Google Gemini and applies the changes itself through the same rules as the task forms.
 
 1. Create a free key at <https://aistudio.google.com/apikey>.
 2. Put it in `Backend/.env` as `GEMINI_API_KEY=...` and restart the API. The key stays on the server; the browser never sees it.
 3. Optional: `GEMINI_MODEL` (default `gemini-3.5-flash-lite`). Google retires models from time to time; if chat starts failing with "rejected the request", check the current free models at <https://ai.google.dev/gemini-api/docs/models> and set this.
 
-What the agent can do: create, edit and finish tasks (type, status, category, deadline, repeat), create categories, and look up tasks and totals. It can also **answer money questions** read-only ("how much did I spend on food this month?", "what is my net worth?", "am I over budget?") from FinTrack; it cannot change money records. It cannot delete anything. Endpoints (behind sign-in): `GET /chat/status`, `POST /chat/messages`. Nothing is stored on the server; the page keeps the conversation in `sessionStorage` until the tab closes.
+What the agent can do: create, edit and finish tasks (type, status, category, deadline, repeat), create categories, and look up tasks and totals. FinTrack chat can list and edit all 11 collections, record new entries, set category budgets and reconcile account balances. Ask “draft a ₹250 Food expense” for an editable form, or “show my spending this month” for category and budget breakdowns. Record lists support inline edits. Saved changes show linked account balances. Chat has no delete tools. The `money_enabled` flag on `/chat/status` indicates whether FinTrack tools are available. Endpoints (behind sign-in): `GET /chat/status`, `POST /chat/messages`. The browser keeps the conversation until sign-out or tab closure. Authenticated chat requests and draft submissions carry retry keys. PostgreSQL keeps a receipt to prevent duplicate writes. Response payloads are eligible for cleanup after 24 hours and are cleared on subsequent keyed requests. A retry with an unknown outcome asks you to check the ledger.
 
-Privacy and limits: your messages and the task details the model reads are sent to Google. Free-tier prompts may be used by Google to improve its products (check the current Gemini API terms before putting sensitive data in). The free tier allows only a few requests per minute, so the API answers 429 "busy" when Google does, and limits each signed-in client to 12 chat messages a minute.
+Privacy and limits: your messages and the task and financial details the model reads are sent to Google. Free-tier prompts may be used by Google to improve its products (check the current Gemini API terms before putting sensitive data in). The free tier allows only a few requests per minute, so the API answers 429 "busy" when Google does, and limits each signed-in client to 12 chat messages a minute.
 
 ## Database migrations
 
