@@ -6,6 +6,7 @@ export const REFRESH_LEAD_MS = 60_000;
 export function clearSession() {
   try {
     sessionStorage.removeItem(key);
+    sessionStorage.removeItem("selfops.chat");
   } catch {
     // Storage may be disabled in this browser.
   }

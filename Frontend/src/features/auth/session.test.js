@@ -27,7 +27,9 @@ describe("session storage", () => {
   });
   it("clears", () => {
     saveSession({ access_token: "abc", expires_in: 900 });
+    sessionStorage.setItem("selfops.chat", "saved financial records");
     clearSession();
+    expect(sessionStorage.getItem("selfops.chat")).toBeNull();
     expect(restoreSession()).toBeNull();
   });
 });
