@@ -1,6 +1,11 @@
 package fintrack
 
-import "context"
+import (
+	"context"
+	"errors"
+)
+
+var ErrConflict = errors.New("record changed concurrently; reopen it before saving")
 
 // Repo is the database access for one kind of record. Every FinTrack record
 // is listed, created, replaced and deleted the same way, so one interface and
@@ -14,6 +19,7 @@ type Repo[In, Out any] interface {
 	// matching the filter, ignoring Limit and Offset.
 	List(ctx context.Context, f ListFilter) ([]Out, int, error)
 	Create(ctx context.Context, in In) (Out, error)
+	Get(ctx context.Context, id int64) (Out, error)
 	// Replace overwrites every editable field of record id.
 	Replace(ctx context.Context, id int64, in In) (Out, error)
 	Delete(ctx context.Context, id int64) error
@@ -34,6 +40,8 @@ type Reassigner interface {
 // Store is everything the HTTP handlers need from a database. Keeping it as an
 // interface lets handler tests use an in-memory fake instead of PostgreSQL.
 type Store interface {
+	Atomic(context.Context, func(Store) error) error
+	SetBudget(context.Context, BudgetInput) (Budget, error)
 	Categories() Repo[CategoryInput, Category]
 	IncomeSources() Repo[IncomeSourceInput, IncomeSource]
 	Accounts() Repo[AccountInput, Account]

@@ -7,9 +7,11 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/DevNishantHub/SelfOps/Backend/internal/httpx"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -33,7 +35,7 @@ func newTestServer(t *testing.T) http.Handler {
 	}
 	mux := http.NewServeMux()
 	NewHandler(NewPostgresStore(db)).Register(mux)
-	return mux
+	return httpx.Once(db, mux)
 }
 
 // newTestDB returns a connection to a fresh, empty schema (no tables yet).
@@ -114,7 +116,12 @@ func mustCreate(t *testing.T, h http.Handler, path, body string) int64 {
 	if code != 201 {
 		t.Fatalf("POST %s %s: %d %v", path, body, code, out)
 	}
-	return int64(out["id"].(float64))
+	id := int64(out["id"].(float64))
+	status, fetched := call(t, h, "GET", path+"/"+idStr(id), "")
+	if status != 200 || !reflect.DeepEqual(fetched, out) {
+		t.Fatalf("GET %s/%d: %d %v, want %v", path, id, status, fetched, out)
+	}
+	return id
 }
 
 // source returns the id of an income source, creating it unless the migration
@@ -603,9 +610,26 @@ func TestRecurringRulesCatchUpOnce(t *testing.T) {
 			t.Fatalf("paused rule must not run: %v", r)
 		}
 	}
+	// Editing an unrelated field while the due date is clamped preserves the anchor.
+	for _, r := range rules {
+		if r["name"] == "Rent" {
+			var in RecurringInput
+			data, _ := json.Marshal(r)
+			_ = json.Unmarshal(data, &in)
+			in.Name = "Monthly rent"
+			body, _ := json.Marshal(in)
+			if code, _ := call(t, h, "PUT", "/fintrack/recurring/"+idStr(int64(r["id"].(float64))), string(body)); code != 200 {
+				t.Fatal(code)
+			}
+		}
+	}
 	// Later: April 30 is due again, and the rule goes back to the 31st for May.
 	if _, out = call(t, h, "POST", "/fintrack/recurring/run?today=2026-05-31", ""); out["created"] != float64(2+2+2) {
 		t.Fatalf("catch-up: %v", out)
+	}
+	entries, _ := list(t, h, "/fintrack/expenses")
+	if entries[0]["spent_on"] != "2026-05-31" {
+		t.Fatalf("lost anchor: %v", entries[0])
 	}
 }
 
@@ -909,5 +933,38 @@ func TestUpgradeFromOldSchema(t *testing.T) {
 	// And the summary still works on migrated data.
 	if code, _ := call(t, mux, "GET", "/fintrack/summary?today=2026-03-27", ""); code != 200 {
 		t.Fatalf("summary after upgrade: %d", code)
+	}
+}
+
+func TestRetryAndConflictingEdit(t *testing.T) {
+	h := newTestServer(t)
+	cat := mustCreate(t, h, "/fintrack/categories", `{"name":"Food"}`)
+	body := expense(cat, 1234, "2026-12-01")
+	create := func(body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", "/fintrack/expenses", strings.NewReader(body))
+		r.Header.Set("Idempotency-Key", "test-expense")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	first := create(body)
+	second := create(body)
+	if first.Code != 201 || second.Code != 201 || second.Body.String() != first.Body.String() {
+		t.Fatalf("receipt: %v %v", first, second)
+	}
+	if create(expense(cat, 1400, "2026-12-01")).Code != 409 {
+		t.Fatal("reused key accepted a different request")
+	}
+	rows, total := list(t, h, "/fintrack/expenses")
+	if total != 1 {
+		t.Fatal(total)
+	}
+	patch, _ := json.Marshal(map[string]any{"original": rows[0], "changes": json.RawMessage(expense(cat, 4500, "2026-12-01"))})
+	path := "/fintrack/expenses/" + idStr(int64(rows[0]["id"].(float64)))
+	if code, v := call(t, h, "PATCH", path, string(patch)); code != 200 {
+		t.Fatal(code, v)
+	}
+	if code, v := call(t, h, "PATCH", path, string(patch)); code != 409 {
+		t.Fatal("stale editor", code, v)
 	}
 }

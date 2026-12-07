@@ -11,6 +11,9 @@ import { buildBody, initialValues } from "./entryForm.js";
 export default function EntryForm({ fields, item, fixed, today, submitLabel, onSubmit, onCancel }) {
   const prefix = useId();
   const [values, setValues] = useState(() => initialValues(fields, item, today));
+  fields = fields.map((f) =>
+    f.requiredWhen ? { ...f, required: f.required || f.requiredWhen(values) } : f,
+  );
   const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -129,7 +132,7 @@ export default function EntryForm({ fields, item, fixed, today, submitLabel, onS
         <button className="primary" disabled={saving}>
           {saving ? "Saving…" : submitLabel}
         </button>
-        <button type="button" onClick={onCancel}>
+        <button type="button" disabled={saving} onClick={onCancel}>
           Cancel
         </button>
       </div>

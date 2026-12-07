@@ -55,7 +55,9 @@ export function buildBody(fields, values, fixed = {}) {
 
     switch (f.type) {
       case "money": {
-        const minor = parseMoney(text);
+        const negative = f.signed && text.startsWith("-");
+        const amount = parseMoney(negative ? text.slice(1) : text);
+        const minor = negative && amount !== null ? -amount : amount;
         if (minor === null) {
           errors[f.name] =
             "Use an amount like 1250 or 1250.50 (up to " +

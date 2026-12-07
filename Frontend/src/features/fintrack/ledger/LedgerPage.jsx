@@ -106,7 +106,11 @@ export default function LedgerPage({
 
   async function save(body) {
     const item = dialog.item;
-    await api(item ? `${resource}/${item.id}` : resource, item ? "PUT" : "POST", body);
+    await api(
+      item ? `${resource}/${item.id}` : resource,
+      item ? "PATCH" : "POST",
+      item ? { original: item, changes: body } : body,
+    );
     setDialog(null);
     setToast(item ? "Changes saved." : "Added.");
     list.reload();

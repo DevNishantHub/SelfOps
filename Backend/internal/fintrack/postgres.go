@@ -17,8 +17,37 @@ const (
 )
 
 // PostgresStore is the Store implementation that talks to PostgreSQL.
+type connection interface {
+	querier
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+	BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
+}
+type transaction struct{ *sql.Tx }
+
+func (transaction) BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error) {
+	return nil, errors.New("nested ledger transaction")
+}
+func (s *PostgresStore) Atomic(ctx context.Context, fn func(Store) error) error {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = fn(&PostgresStore{db: transaction{tx}}); err == nil {
+		err = tx.Commit()
+	}
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) && pg.Code == "40001" {
+		return ErrConflict
+	}
+	return err
+}
+func (s *PostgresStore) SetBudget(ctx context.Context, in BudgetInput) (Budget, error) {
+	return budgetRepo{s.db}.Set(ctx, in)
+}
+
 type PostgresStore struct {
-	db *sql.DB
+	db connection
 }
 
 // NewPostgresStore wraps an open database handle.
@@ -95,7 +124,7 @@ func collect[T any](ctx context.Context, q querier, scan func(rowScanner) (T, er
 // condition over the table, using $1 and $2 as the optional from/to dates and
 // further placeholders for extra filters, whose values are in extra.
 // The page query gets LIMIT and OFFSET as the last two parameters.
-func listPage[T any](ctx context.Context, db *sql.DB, scan func(rowScanner) (T, error),
+func listPage[T any](ctx context.Context, db connection, scan func(rowScanner) (T, error),
 	selectSQL, from, where, order string, f ListFilter, extra ...any) ([]T, int, error) {
 	args := append([]any{nullDate(f.From), nullDate(f.To)}, extra...)
 
@@ -113,7 +142,7 @@ func listPage[T any](ctx context.Context, db *sql.DB, scan func(rowScanner) (T, 
 // deleteByID removes one row; table is always a constant in this file. A row
 // that other rows still point to (an account with transfers, a holding with
 // transactions) is refused with ErrInUse instead of being deleted.
-func deleteByID(ctx context.Context, db *sql.DB, table string, id int64) error {
+func deleteByID(ctx context.Context, db connection, table string, id int64) error {
 	res, err := db.ExecContext(ctx, `DELETE FROM `+table+` WHERE id = $1`, id)
 	if err != nil {
 		var pgErr *pgconn.PgError
@@ -132,7 +161,7 @@ func deleteByID(ctx context.Context, db *sql.DB, table string, id int64) error {
 // Categories
 // ---------------------------------------------------------------------------
 
-type categoryRepo struct{ db *sql.DB }
+type categoryRepo struct{ db connection }
 
 const categorySelect = `SELECT id, name, color, created_at`
 
@@ -205,7 +234,7 @@ type reassignPlan struct {
 // reassignDelete deletes plan.id in one transaction, first moving everything
 // that uses it to plan.to (see Reassigner). Table and column names come from
 // constants in this file.
-func reassignDelete(ctx context.Context, db *sql.DB, p reassignPlan) error {
+func reassignDelete(ctx context.Context, db connection, p reassignPlan) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -262,7 +291,7 @@ func reassignDelete(ctx context.Context, db *sql.DB, p reassignPlan) error {
 // Income sources
 // ---------------------------------------------------------------------------
 
-type sourceRepo struct{ db *sql.DB }
+type sourceRepo struct{ db connection }
 
 const sourceColumns = `id, name, kind`
 
@@ -356,7 +385,7 @@ func checkSource(ctx context.Context, q querier, id *int64, kind string) error {
 // Accounts
 // ---------------------------------------------------------------------------
 
-type accountRepo struct{ db *sql.DB }
+type accountRepo struct{ db connection }
 
 // accountMovement is the SQL for everything linked to account a: money in
 // minus money out. Credit cards and loans use the same maths: spending on a
@@ -492,7 +521,7 @@ func (s *PostgresStore) Reconcile(ctx context.Context, id int64, in ReconcileInp
 // Income
 // ---------------------------------------------------------------------------
 
-type incomeRepo struct{ db *sql.DB }
+type incomeRepo struct{ db connection }
 
 const (
 	incomeSelect = `SELECT i.id, i.kind, i.source_id, s.name, i.amount_minor, to_char(i.received_on, 'YYYY-MM-DD'),
@@ -565,7 +594,7 @@ func (r incomeRepo) Delete(ctx context.Context, id int64) error {
 // Expenses
 // ---------------------------------------------------------------------------
 
-type expenseRepo struct{ db *sql.DB }
+type expenseRepo struct{ db connection }
 
 const (
 	expenseSelect = `SELECT e.id, e.category_id, c.name, c.color, e.account_id, a.name, e.amount_minor,
@@ -628,7 +657,7 @@ func (r expenseRepo) Delete(ctx context.Context, id int64) error {
 // Holdings
 // ---------------------------------------------------------------------------
 
-type holdingRepo struct{ db *sql.DB }
+type holdingRepo struct{ db connection }
 
 // holdingSelect adds the lifetime buys, sells and returns of each holding, and
 // the value and gain worked out from them (see Holding).
@@ -708,7 +737,7 @@ func (r holdingRepo) Delete(ctx context.Context, id int64) error {
 // Investment transactions (buys and sells)
 // ---------------------------------------------------------------------------
 
-type investmentRepo struct{ db *sql.DB }
+type investmentRepo struct{ db connection }
 
 const (
 	investmentSelect = `SELECT t.id, t.holding_id, h.name, h.type, t.kind, t.account_id, a.name, t.amount_minor,
@@ -772,7 +801,7 @@ func (r investmentRepo) Delete(ctx context.Context, id int64) error {
 // Savings (transfers into a savings account)
 // ---------------------------------------------------------------------------
 
-type savingRepo struct{ db *sql.DB }
+type savingRepo struct{ db connection }
 
 const (
 	savingSelect = `SELECT s.id, s.account_id, a.name, s.from_account_id, f.name, s.amount_minor, to_char(s.saved_on, 'YYYY-MM-DD'), s.note`
@@ -858,7 +887,7 @@ func (r savingRepo) Delete(ctx context.Context, id int64) error {
 // Transfers
 // ---------------------------------------------------------------------------
 
-type transferRepo struct{ db *sql.DB }
+type transferRepo struct{ db connection }
 
 const (
 	transferSelect = `SELECT t.id, t.from_account_id, f.name, t.to_account_id, a.name, t.amount_minor,
@@ -920,7 +949,7 @@ func (r transferRepo) Delete(ctx context.Context, id int64) error {
 // Budgets
 // ---------------------------------------------------------------------------
 
-type budgetRepo struct{ db *sql.DB }
+type budgetRepo struct{ db connection }
 
 const budgetSelect = `SELECT b.id, b.category_id, c.name, c.color, b.amount_minor
 	FROM fintrack_budgets b JOIN fintrack_categories c ON c.id = b.category_id`
@@ -938,11 +967,11 @@ func (r budgetRepo) get(ctx context.Context, id int64) (Budget, error) {
 
 func (r budgetRepo) List(ctx context.Context, f ListFilter) ([]Budget, int, error) {
 	var total int
-	if err := r.db.QueryRowContext(ctx, `SELECT count(*) FROM fintrack_budgets`).Scan(&total); err != nil {
+	if err := r.db.QueryRowContext(ctx, `SELECT count(*) FROM fintrack_budgets WHERE ($1::bigint IS NULL OR category_id=$1)`, f.CategoryID).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	items, err := collect(ctx, r.db, scanBudget,
-		budgetSelect+` ORDER BY lower(c.name), b.id LIMIT $1 OFFSET $2`, f.Limit, f.Offset)
+		budgetSelect+` WHERE ($3::bigint IS NULL OR b.category_id=$3) ORDER BY lower(c.name), b.id LIMIT $1 OFFSET $2`, f.Limit, f.Offset, f.CategoryID)
 	return items, total, err
 }
 
@@ -977,7 +1006,7 @@ func (r budgetRepo) Delete(ctx context.Context, id int64) error {
 // Recurring rules
 // ---------------------------------------------------------------------------
 
-type recurringRepo struct{ db *sql.DB }
+type recurringRepo struct{ db connection }
 
 const (
 	recurringSelect = `SELECT r.id, r.name, r.kind, r.amount_minor, r.frequency, to_char(r.next_due_on, 'YYYY-MM-DD'), r.active,
@@ -1048,7 +1077,7 @@ func (r recurringRepo) Replace(ctx context.Context, id int64, in RecurringInput)
 	}
 	res, err := r.db.ExecContext(ctx,
 		`UPDATE fintrack_recurring SET name = $2, kind = $3, amount_minor = $4, frequency = $5, next_due_on = $6::date,
-		        anchor_day = $7, active = $8, account_id = $9, category_id = $10, source_id = $11, holding_id = $12
+		        anchor_day = CASE WHEN next_due_on = $6::date AND frequency = $5 THEN anchor_day ELSE $7 END, active = $8, account_id = $9, category_id = $10, source_id = $11, holding_id = $12
 		 WHERE id = $1`,
 		id, in.Name, in.Kind, in.AmountMinor, in.Frequency, in.NextDueOn, day, in.Active,
 		in.AccountID, in.CategoryID, in.SourceID, in.HoldingID)
@@ -1078,4 +1107,60 @@ func checkRuleSource(ctx context.Context, q querier, in RecurringInput) error {
 		return err
 	}
 	return nil
+}
+
+func (r categoryRepo) Get(ctx context.Context, id int64) (Category, error) {
+	v, err := scanCategory(r.db.QueryRowContext(ctx, categorySelect+` FROM fintrack_categories WHERE id=$1`, id))
+	return v, mapError(err)
+}
+
+func (r sourceRepo) Get(ctx context.Context, id int64) (IncomeSource, error) {
+	v, err := scanSource(r.db.QueryRowContext(ctx, `SELECT `+sourceColumns+` FROM fintrack_income_sources WHERE id=$1`, id))
+	return v, mapError(err)
+}
+
+func (r accountRepo) Get(ctx context.Context, id int64) (Account, error) {
+	return r.get(ctx, r.db, id)
+}
+
+func (r incomeRepo) Get(ctx context.Context, id int64) (Income, error) {
+	return r.get(ctx, id)
+}
+
+func (r expenseRepo) Get(ctx context.Context, id int64) (Expense, error) {
+	return r.get(ctx, id)
+}
+
+func (r holdingRepo) Get(ctx context.Context, id int64) (Holding, error) {
+	return r.get(ctx, id)
+}
+
+func (r investmentRepo) Get(ctx context.Context, id int64) (Investment, error) {
+	return r.get(ctx, id)
+}
+
+func (r savingRepo) Get(ctx context.Context, id int64) (Saving, error) {
+	return r.get(ctx, id)
+}
+
+func (r transferRepo) Get(ctx context.Context, id int64) (Transfer, error) {
+	return r.get(ctx, id)
+}
+
+func (r budgetRepo) Get(ctx context.Context, id int64) (Budget, error) {
+	return r.get(ctx, id)
+}
+
+func (r recurringRepo) Get(ctx context.Context, id int64) (Recurring, error) {
+	return r.get(ctx, id)
+}
+func (r budgetRepo) Set(ctx context.Context, in BudgetInput) (Budget, error) {
+	var id int64
+	err := r.db.QueryRowContext(ctx,
+		`INSERT INTO fintrack_budgets (category_id, amount_minor) VALUES ($1, $2) ON CONFLICT (category_id) DO UPDATE SET amount_minor=EXCLUDED.amount_minor RETURNING id`,
+		in.CategoryID, in.AmountMinor).Scan(&id)
+	if err != nil {
+		return Budget{}, mapError(err)
+	}
+	return r.get(ctx, id)
 }

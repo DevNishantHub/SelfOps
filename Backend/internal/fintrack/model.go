@@ -40,7 +40,8 @@ import (
 
 // Limits. They mirror the CHECK constraints in migrations 0004 and 0005.
 const (
-	maxMinor      = 10_000_000_000_000 // 100 billion rupees; far below int64 and JS safe integers
+	MaxMinor      = 10_000_000_000_000
+	maxMinor      = MaxMinor
 	maxNoteLen    = 500
 	maxNameLen    = 50 // category and income source
 	maxAccountLen = 80

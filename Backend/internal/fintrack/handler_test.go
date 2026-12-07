@@ -28,6 +28,14 @@ func newMemRepo[In, Out any](build func(int64, In) Out) *memRepo[In, Out] {
 	return &memRepo[In, Out]{items: map[int64]Out{}, next: 1, build: build}
 }
 
+func (m *memRepo[In, Out]) Get(_ context.Context, id int64) (Out, error) {
+	v, ok := m.items[id]
+	if !ok {
+		return v, ErrNotFound
+	}
+	return v, m.failAll
+}
+
 func (m *memRepo[In, Out]) List(_ context.Context, f ListFilter) ([]Out, int, error) {
 	m.lastF = f
 	if m.failAll != nil {
@@ -288,7 +296,7 @@ func TestHandlerStatusCodes(t *testing.T) {
 		{"list bad holding", "GET", "/fintrack/investments?holding_id=0", "", 400},
 		{"list bad kind", "GET", "/fintrack/income?kind=loan", "", 400},
 		{"list bad type", "GET", "/fintrack/holdings?type=lottery", "", 400},
-		{"wrong method", "PATCH", "/fintrack/expenses/7", okExpense, 405},
+		{"wrong method", "TRACE", "/fintrack/expenses/7", okExpense, 405},
 		{"unknown collection", "GET", "/fintrack/nothing", "", 404},
 	}
 	for _, tc := range tests {
@@ -389,6 +397,11 @@ func TestListShape(t *testing.T) {
 func TestCreateReturnsRecord(t *testing.T) {
 	h, _ := newFakeHandler()
 	rec := do(h, "POST", "/fintrack/expenses", `{"category_id":1,"amount_minor":250000,"spent_on":"2026-03-02","note":"  lunch "}`)
+	for path, want := range map[string]int{"/fintrack/expenses/1": 200, "/fintrack/expenses/99": 404, "/fintrack/expenses/no": 400} {
+		if r := do(h, "GET", path, ""); r.Code != want {
+			t.Errorf("GET %s: %d want %d", path, r.Code, want)
+		}
+	}
 	var got Expense
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
@@ -448,4 +461,9 @@ func TestSummaryHandler(t *testing.T) {
 	if rec := do(h, "GET", "/fintrack/summary", ""); rec.Code != 500 || strings.Contains(rec.Body.String(), "db down") {
 		t.Fatalf("got %d %q", rec.Code, rec.Body)
 	}
+}
+
+func (s *fakeStore) Atomic(ctx context.Context, fn func(Store) error) error { return fn(s) }
+func (s *fakeStore) SetBudget(ctx context.Context, in BudgetInput) (Budget, error) {
+	return s.budgets.Create(ctx, in)
 }

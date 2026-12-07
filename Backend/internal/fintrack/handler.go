@@ -2,6 +2,9 @@ package fintrack
 
 import (
 	"net/http"
+
+	"encoding/json"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -24,6 +27,7 @@ func NewHandler(store Store) *Handler {
 // delete):
 //
 //	GET    /fintrack/{collection}        list (filters: see parseFilter); total in X-Total-Count
+//	GET    /fintrack/{collection}/{id}   fetch one record
 //	POST   /fintrack/{collection}        create
 //	PUT    /fintrack/{collection}/{id}   replace all fields of one record
 //	DELETE /fintrack/{collection}/{id}   delete
@@ -39,24 +43,38 @@ func NewHandler(store Store) *Handler {
 //	POST   /fintrack/recurring/run             create entries for every rule that is due
 //	GET    /fintrack/summary                   the dashboard totals (see summary)
 func (h *Handler) Register(mux *http.ServeMux) {
-	mount(mux, "categories", h.store.Categories())
-	mount(mux, "income-sources", h.store.IncomeSources())
-	mount(mux, "accounts", h.store.Accounts())
-	mount(mux, "income", h.store.Income())
-	mount(mux, "expenses", h.store.Expenses())
-	mount(mux, "holdings", h.store.Holdings())
-	mount(mux, "investments", h.store.Investments())
-	mount(mux, "savings", h.store.Savings())
-	mount(mux, "transfers", h.store.Transfers())
-	mount(mux, "budgets", h.store.Budgets())
-	mount(mux, "recurring", h.store.Recurring())
+	mount(mux, "categories", h.store, Store.Categories)
+	mount(mux, "income-sources", h.store, Store.IncomeSources)
+	mount(mux, "accounts", h.store, Store.Accounts)
+	mount(mux, "income", h.store, Store.Income)
+	mount(mux, "expenses", h.store, Store.Expenses)
+	mount(mux, "holdings", h.store, Store.Holdings)
+	mount(mux, "investments", h.store, Store.Investments)
+	mount(mux, "savings", h.store, Store.Savings)
+	mount(mux, "transfers", h.store, Store.Transfers)
+	mux.HandleFunc("PUT /fintrack/budgets", func(w http.ResponseWriter, r *http.Request) {
+		in, ok := readInput[BudgetInput](w, r)
+		if !ok {
+			return
+		}
+		var out Budget
+		err := h.store.Atomic(r.Context(), func(tx Store) error { var e error; out, e = tx.SetBudget(r.Context(), in); return e })
+		if err != nil {
+			writeStoreError(w, err)
+			return
+		}
+		writeJSON(w, 200, out)
+	})
+	mount(mux, "budgets", h.store, Store.Budgets)
+	mount(mux, "recurring", h.store, Store.Recurring)
 	mux.HandleFunc("POST /fintrack/accounts/{id}/reconcile", h.reconcile)
 	mux.HandleFunc("POST /fintrack/recurring/run", h.runRecurring)
 	mux.HandleFunc("GET /fintrack/summary", h.summary)
 }
 
 // mount registers the list, create, replace and delete routes of one collection.
-func mount[In interface{ Clean() (In, error) }, Out any](mux *http.ServeMux, name string, repo Repo[In, Out]) {
+func mount[In interface{ Clean() (In, error) }, Out any](mux *http.ServeMux, name string, store Store, selectRepo func(Store) Repo[In, Out]) {
+	repo := selectRepo(store)
 	base := "/fintrack/" + name
 
 	mux.HandleFunc("GET "+base, func(w http.ResponseWriter, r *http.Request) {
@@ -77,12 +95,25 @@ func mount[In interface{ Clean() (In, error) }, Out any](mux *http.ServeMux, nam
 		writeJSON(w, http.StatusOK, items)
 	})
 
+	mux.HandleFunc("GET "+base+"/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id, ok := pathID(w, r)
+		if !ok {
+			return
+		}
+		out, err := repo.Get(r.Context(), id)
+		if err != nil {
+			writeStoreError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
+	})
 	mux.HandleFunc("POST "+base, func(w http.ResponseWriter, r *http.Request) {
 		in, ok := readInput[In](w, r)
 		if !ok {
 			return
 		}
-		out, err := repo.Create(r.Context(), in)
+		var out Out
+		err := store.Atomic(r.Context(), func(tx Store) error { var e error; out, e = selectRepo(tx).Create(r.Context(), in); return e })
 		if err != nil {
 			writeStoreError(w, err)
 			return
@@ -99,7 +130,8 @@ func mount[In interface{ Clean() (In, error) }, Out any](mux *http.ServeMux, nam
 		if !ok {
 			return
 		}
-		out, err := repo.Replace(r.Context(), id, in)
+		var out Out
+		err := store.Atomic(r.Context(), func(tx Store) error { var e error; out, e = selectRepo(tx).Replace(r.Context(), id, in); return e })
 		if err != nil {
 			writeStoreError(w, err)
 			return
@@ -107,6 +139,58 @@ func mount[In interface{ Clean() (In, error) }, Out any](mux *http.ServeMux, nam
 		writeJSON(w, http.StatusOK, out)
 	})
 
+	// An editor submits the snapshot it opened. Compare editable fields inside
+	// the same transaction as the replacement, ignoring derived balances and names.
+	mux.HandleFunc("PATCH "+base+"/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id, ok := pathID(w, r)
+		if !ok {
+			return
+		}
+		var req struct {
+			Original json.RawMessage
+			Changes  In
+		}
+		if err := decodeJSON(w, r, &req); err != nil {
+			writeStoreError(w, err)
+			return
+		}
+		var original In
+		if err := json.Unmarshal(req.Original, &original); err != nil {
+			writeError(w, 400, "missing original record")
+			return
+		}
+		in, err := req.Changes.Clean()
+		if err != nil {
+			writeStoreError(w, err)
+			return
+		}
+		var out Out
+		err = store.Atomic(r.Context(), func(tx Store) error {
+			repo := selectRepo(tx)
+			row, e := repo.Get(r.Context(), id)
+			if e != nil {
+				return e
+			}
+			data, e := json.Marshal(row)
+			if e != nil {
+				return e
+			}
+			var current In
+			if e = json.Unmarshal(data, &current); e != nil {
+				return e
+			}
+			if !reflect.DeepEqual(current, original) {
+				return ErrConflict
+			}
+			out, e = repo.Replace(r.Context(), id, in)
+			return e
+		})
+		if err != nil {
+			writeStoreError(w, err)
+			return
+		}
+		writeJSON(w, 200, out)
+	})
 	mux.HandleFunc("DELETE "+base+"/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id, ok := pathID(w, r)
 		if !ok {
