@@ -30,6 +30,7 @@
   },
   "private": true,
   "dependencies": {
+    "exceljs": "^4.4.0",
     "motion": "^15.0.1",
     "react": "^19",
     "react-dom": "^19",

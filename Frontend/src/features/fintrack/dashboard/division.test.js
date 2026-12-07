@@ -19,7 +19,7 @@ describe("incomeDivision", () => {
       ["left", 200],
     ]);
     expect(d.total).toBe(1000);
-    expect(d.overspent).toBe(0);
+    expect(d.fromExisting).toBe(0);
     expect(d.empty).toBe(false);
   });
   it("has no left-over slice when everything is used", () => {
@@ -32,16 +32,27 @@ describe("incomeDivision", () => {
     });
     expect(d.slices.some((s) => s.key === "left")).toBe(false);
   });
-  it("reports overspending and keeps the chart total honest", () => {
+  it("reports spending from existing money separately, not as overspending", () => {
     const d = incomeDivision({
       ...base,
       income_minor: 100,
       expense_minor: 250,
       investment_minor: 50,
     });
-    expect(d.overspent).toBe(200);
+    expect(d.fromExisting).toBe(200);
     expect(d.total).toBe(300);
+    expect(d.slices.find((s) => s.key === "existing")).toBeUndefined();
     expect(d.slices.reduce((sum, s) => sum + s.value, 0)).toBe(300);
+  });
+  it("treats selling a holding as money in, so it can fund spending", () => {
+    const d = incomeDivision({ ...base, expense_minor: 400, investment_minor: -300 });
+    expect(d.total).toBe(400);
+    expect(d.fromExisting).toBe(100);
+  });
+  it("does not let a refund bigger than spending break the chart", () => {
+    const d = incomeDivision({ ...base, income_minor: 100, expense_minor: -20 });
+    expect(d.slices.find((s) => s.key === "expense").value).toBe(0);
+    expect(d.slices.find((s) => s.key === "left").value).toBe(120);
   });
   it("is empty without any money", () => {
     expect(incomeDivision(base).empty).toBe(true);

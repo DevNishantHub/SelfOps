@@ -2,35 +2,37 @@ import { topSlices } from "../charts/chartMath.js";
 import { DIVISION_COLORS, FALLBACK_COLORS } from "../constants.js";
 
 /**
- * How the money that came in was used: expenses, investments and savings, plus
- * what is left over. When more went out than came in, `total` is the money
- * that went out and `overspent` says by how much, so the chart still adds up.
+ * How the money that came in was used: spending, investing and saving, plus
+ * what is left. Refunds are already taken off spending, and selling a holding
+ * counts as money in (it lowers net investing).
+ *
+ * When more went out than came in, the gap was paid from money you already had
+ * (balances, savings). That is reported separately as `fromExisting` (the
+ * dashboard words it as "came from money you already had") instead of an
+ * "overspent" warning, so ordinary use of savings is not shown as a mistake, and
+ * the chart slices still add up to everything that went out.
  */
 export function incomeDivision(summary) {
-  const out = summary.expense_minor + summary.investment_minor + summary.saving_minor;
-  const left = summary.income_minor - out;
+  const spend = Math.max(summary.expense_minor, 0);
+  const invest = Math.max(summary.investment_minor, 0);
+  const inflow =
+    summary.income_minor +
+    Math.max(-summary.expense_minor, 0) +
+    Math.max(-summary.investment_minor, 0);
+  const out = spend + invest + summary.saving_minor;
+  const left = inflow - out;
   const slices = [
-    {
-      key: "expense",
-      label: "Expenses",
-      value: summary.expense_minor,
-      color: DIVISION_COLORS.expense,
-    },
-    {
-      key: "investment",
-      label: "Investments",
-      value: summary.investment_minor,
-      color: DIVISION_COLORS.investment,
-    },
+    { key: "expense", label: "Spending", value: spend, color: DIVISION_COLORS.expense },
+    { key: "investment", label: "Investments", value: invest, color: DIVISION_COLORS.investment },
     { key: "saving", label: "Savings", value: summary.saving_minor, color: DIVISION_COLORS.saving },
   ];
   if (left > 0)
     slices.push({ key: "left", label: "Left over", value: left, color: DIVISION_COLORS.left });
   return {
     slices,
-    total: Math.max(summary.income_minor, out),
-    overspent: left < 0 ? -left : 0,
-    empty: summary.income_minor === 0 && out === 0,
+    total: Math.max(inflow, out),
+    fromExisting: left < 0 ? -left : 0,
+    empty: inflow === 0 && out === 0,
   };
 }
 

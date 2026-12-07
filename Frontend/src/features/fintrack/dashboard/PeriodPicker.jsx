@@ -7,7 +7,7 @@ import { cn } from "../../../shared/ui/cn.js";
  */
 export default function PeriodPicker({ period, from, to, error, onChange }) {
   return (
-    <section aria-label="Period" className="grid gap-3">
+    <section aria-label="Period" className="fintrack-dashboard-card grid gap-3 rounded-2xl bg-neutral-900 p-4">
       <div role="group" aria-label="Show figures for" className="flex flex-wrap gap-2">
         {PERIODS.map(([key, label]) => (
           <button
