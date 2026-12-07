@@ -2,7 +2,7 @@
 
 SelfOps is an early-stage project for managing personal finances and recurring tasks in one place. It is a single-owner app: one Google account signs in, and everything else stays closed.
 
-**What works today:** HabTrack, with tasks (daily, weekly and long term), repeating tasks, categories, status tracking, a dashboard, and a deadline calendar; FinTrack, with a money dashboard and pages for income, money in, expenses, investments, savings, bank accounts and expense categories; and a Chat Agent for tasks.
+**What works today:** HabTrack, with tasks (daily, weekly and long term), repeating tasks, categories, status tracking, a dashboard, and a deadline calendar; FinTrack, with linked accounts (balances follow your entries), transfers, holdings with buys and sells, budgets, recurring items, net worth and a money dashboard; and a Chat Agent for tasks and money questions.
 
 | Part | Stack |
 | --- | --- |
@@ -108,45 +108,60 @@ A `daily` or `weekly` task with `repeat_timezone` (an IANA name such as `Asia/Ko
 
 ```sh
 curl -H "Authorization: Bearer $ACCESS_TOKEN" -X POST localhost:8080/habtrack/tasks \
-  -d "{\"title\":\"Read 20 pages\",\"type\":\"daily\",\"deadline\":\"$(date -u -d '+1 day' +%FT%TZ)\"}"
+  -d "{"title":"Read 20 pages","type":"daily","deadline":"$(date -u -d '+1 day' +%FT%TZ)"}"
 ```
 
 ## FinTrack
 
-The **FinTrack** page (`/dashboard/fintrack`) is a dashboard only. Choose a period (today, this week, this month, this year, all time, or custom days; kept in the address bar) and it shows:
+FinTrack connects money across tables, so balances and totals follow what you record instead of being typed twice.
 
-- **Where your money went**: a big donut splitting money in into expenses, investments, savings and what is left over (and a warning if you spent more than came in).
-- **Total money** (earned plus other money in), **total expense** and a **rough average monthly expense** (the last 12 months, counted from your first expense; it ignores the chosen period).
-- **Spending by category**: a pie by the categories you create.
-- **Money in the bank**: the total and each account's balance, plus the latest value of investments.
+**How the pieces fit**
 
-Everything is entered on its own page, reached from the tabs at the top of FinTrack:
+- **Accounts** are bank accounts, savings accounts, cash, wallets, **credit cards and loans**. You enter a starting balance (or the amount owed) once. After that the balance is *computed*: opening balance + income, refunds and returns received − expenses ± buys and sells ± savings and transfers. Accounts can go below zero (overdraft), and a card or loan shows what you owe. **Check** on the Accounts page compares an account with the real bank balance, keeps the difference as history and corrects the balance, so unrecorded money shows up instead of hiding.
+- Income, expenses, buys/sells and recurring items can each name an **account**. Without one they change no balance.
+- **Savings** are transfers into an account of type *Savings account* (optionally out of another account). **Transfers** cover bank to wallet, ATM withdrawals, card payments, a loan received (loan to bank) and a loan repaid. None of these are income or expenses.
+- **Income** has four kinds: *earned* and *other* (each picks a managed **income source**, so "Salary", "salary" and "Salery" are never split), *return* (interest, dividends, rent: tied to the holding that paid it) and *refund* (refunds, reimbursements, cashback: reduce spending in a category and are not income).
+- **Holdings** are what you own (a fund, stock, FD, gold). Every SIP instalment or purchase is a **buy** and every sale a **sell** (on *Buy / sell*), so one holding has many contributions and you update its current value in one place. Holdings also keep an optional interest rate and maturity date. Rule: anything whose value you track (FDs, gold, PPF too) is an investment; Savings is only money moved into a savings account.
+- **Budgets** set a monthly limit per category. **Recurring** items (rent, subscriptions, a monthly SIP, salary) become real entries when they fall due; opening the dashboard catches up any missed dates.
+- Every expense needs a **category**. Deleting a category (or income source) asks where to move its entries; leaving expenses uncategorized is an explicit choice.
+
+**Dashboard** (`/dashboard/fintrack`): pick a period (today, this week, this month, this year, all time, or custom days; kept in the address bar). Period cards: where your money went (spending, investments, savings, left over; spending paid from money you already had is reported separately, not as "overspent"), income, spending after refunds, **savings rate**, and spending by category. "As of now" cards, which ignore the period and say so: **net worth** (accounts + investments − what you owe), accounts, investments with total gain or loss, budgets for this month, and a six-month trend. The average monthly spend uses only completed months, so early in a month it does not read low.
 
 | Page | What you enter |
 | --- | --- |
-| Income | Money you earn (salary, freelance...) |
-| Money in | Money that is not earnings (gifts, refunds, cashback...) |
-| Expenses | What you spent, with an optional category |
-| Investments | Amounts invested, with an optional current value to see gain or loss |
-| Savings | Amounts set aside, optionally into an account |
-| Accounts | Bank accounts, cash and wallets with their balances (you keep these up to date; they are not calculated from the other pages) |
-| Categories | The groups for expenses, each with an optional color |
+| Income / Other income | Earned money; gifts and other non-earnings, each with a source |
+| Returns | Interest, dividends, rent from a holding |
+| Refunds | Refunds, reimbursements, cashback (they reduce spending) |
+| Expenses | What you spent, with a category and optionally the account it came from |
+| Holdings | Each investment once: type, current value, rate, maturity |
+| Buy / sell | Every purchase or sale of a holding |
+| Savings | Money moved into a savings account |
+| Transfers | Money moved between your own accounts |
+| Accounts | Accounts, cards and loans; balance check |
+| Budgets, Recurring | Monthly limits; rent, SIPs, salary |
+| Categories, Income sources | The managed lists |
 
-Amounts are in rupees in the screens and stored as whole **paise** (`amount_minor`), so sums are exact. Dates are plain `YYYY-MM-DD` days.
+Amounts are in rupees in the screens and stored as whole **paise** (`*_minor`), so sums are exact. Dates are plain `YYYY-MM-DD` days. Amounts are INR only.
+
+**Upgrading:** migration `0005` converts existing data in place. Account balances stay exactly as you typed them; spelling variants of an income source become one source; old "Cashback/Refund/Reimbursement" rows become refunds; investment rows with the same name become one holding with a buy per old row (its value is the sum of the values you had entered). Old "Loan received" and "Sale" rows stay as *other income*; review them and replace them with a transfer or a sell.
+
+On the FinTrack dashboard, choose **Export all to Excel** to download a dated workbook. It includes all records across all dates, with one worksheet for each of the 11 collections. Monetary values are numeric rupee amounts.
 
 ### FinTrack API
 
-All routes are under `/fintrack` and need a token. Each collection (`categories`, `accounts`, `income`, `expenses`, `investments`, `savings`) has the same four routes:
+All routes are under `/fintrack` and need a token. Each collection (`categories`, `income-sources`, `accounts`, `income`, `expenses`, `holdings`, `investments` (buys and sells), `savings`, `transfers`, `budgets`, `recurring`) has the same four routes:
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `GET` | `/fintrack/{collection}` | List, newest first; total in `X-Total-Count`. Filters: `from`, `to` (inclusive days), `limit` (default 50, max 200), `offset`, plus `category_id` (expenses), `account_id` (savings), `kind=earned\|other` (income), `type` (investments) |
+| `GET` | `/fintrack/{collection}` | List, newest first; total in `X-Total-Count`. Filters: `from`, `to` (inclusive days), `limit` (default 50, max 200), `offset`, plus `category_id`, `account_id` (either side of a transfer or saving), `holding_id`, `kind` (income: `earned\|other\|return\|refund`; investments: `buy\|sell`; sources: `earned\|other`), `type` (holdings) |
 | `POST` | `/fintrack/{collection}` | Create |
 | `PUT` | `/fintrack/{collection}/{id}` | Replace every editable field |
-| `DELETE` | `/fintrack/{collection}/{id}` | Delete (expenses keep going without a deleted category; savings without a deleted account) |
-| `GET` | `/fintrack/summary` | Dashboard totals for `from`/`to` (none = all time). `today` is your date, used for the monthly average |
+| `DELETE` | `/fintrack/{collection}/{id}` | Delete. Something still in use answers `409` (an account with transfers, a holding with buys or sells, a category or source with entries). For categories and sources add `?reassign_to=ID` to move the entries first, or `?uncategorize=true` (categories only) to leave expenses without a category |
+| `POST` | `/fintrack/accounts/{id}/reconcile` | `{"balance_minor": n, "checked_on": "YYYY-MM-DD"}`: compare with the real balance, record the drift, correct the balance |
+| `POST` | `/fintrack/recurring/run` | Create entries for every active rule that is due (`?today=`); idempotent |
+| `GET` | `/fintrack/summary` | Dashboard totals for `from`/`to` (none = all time). `today` is your date (monthly average, budgets, trend) |
 
-Fields: income `kind` (`earned` or `other`), `source`, `amount_minor`, `received_on`, `note`; expense `category_id` (or null), `amount_minor`, `spent_on`, `note`; investment `name`, `type` (`stocks`, `mutual_fund`, `fixed_deposit`, `gold`, `crypto`, `real_estate`, `retirement`, `other`), `amount_minor`, `current_value_minor` (or null), `invested_on`, `note`; saving `account_id` (or null), `amount_minor`, `saved_on`, `note`; account `name`, `kind` (`bank`, `cash`, `wallet`, `other`), `balance_minor`; category `name`, `color` (`#rrggbb` or null).
+Fields: income `kind`, `source_id` (earned/other), `holding_id` (return), `category_id` (refund), `account_id`, `amount_minor`, `received_on`, `note`; expense `category_id` (required), `account_id`, `amount_minor`, `spent_on`, `note`; holding `name`, `type`, `current_value_minor`, `interest_rate_bp`, `maturity_date`, `note`; investment `holding_id`, `kind` (`buy`/`sell`), `account_id`, `amount_minor`, `txn_on`, `note`; saving `account_id` (a savings account), `from_account_id`, `amount_minor`, `saved_on`, `note`; transfer `from_account_id`, `to_account_id`, `amount_minor`, `transferred_on`, `note`; account `name`, `kind` (`bank`, `savings`, `cash`, `wallet`, `credit_card`, `loan`, `other`), `opening_balance_minor` (amount owed for cards and loans); budget `category_id`, `amount_minor`; recurring `name`, `kind` (`expense`, `income`, `investment`), `amount_minor`, `frequency`, `next_due_on`, `active`, plus `category_id`/`source_id`/`holding_id`/`account_id`; category `name`, `color`; income source `name`, `kind`.
 
 ## Chat Agent
 
@@ -156,7 +171,7 @@ The **Chat Agent** page (`/dashboard/chat`) lets you manage tasks in plain langu
 2. Put it in `Backend/.env` as `GEMINI_API_KEY=...` and restart the API. The key stays on the server; the browser never sees it.
 3. Optional: `GEMINI_MODEL` (default `gemini-3.5-flash-lite`). Google retires models from time to time; if chat starts failing with "rejected the request", check the current free models at <https://ai.google.dev/gemini-api/docs/models> and set this.
 
-What the agent can do: create, edit and finish tasks (type, status, category, deadline, repeat), create categories, and look up tasks and totals. It cannot delete anything. Endpoints (behind sign-in): `GET /chat/status`, `POST /chat/messages`. Nothing is stored on the server; the page keeps the conversation in `sessionStorage` until the tab closes.
+What the agent can do: create, edit and finish tasks (type, status, category, deadline, repeat), create categories, and look up tasks and totals. It can also **answer money questions** read-only ("how much did I spend on food this month?", "what is my net worth?", "am I over budget?") from FinTrack; it cannot change money records. It cannot delete anything. Endpoints (behind sign-in): `GET /chat/status`, `POST /chat/messages`. Nothing is stored on the server; the page keeps the conversation in `sessionStorage` until the tab closes.
 
 Privacy and limits: your messages and the task details the model reads are sent to Google. Free-tier prompts may be used by Google to improve its products (check the current Gemini API terms before putting sensitive data in). The free tier allows only a few requests per minute, so the API answers 429 "busy" when Google does, and limits each signed-in client to 12 chat messages a minute.
 
