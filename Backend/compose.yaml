@@ -17,3 +17,4 @@ services:
 
 volumes:
   postgres_data:
+    name: ${POSTGRES_VOLUME_NAME:-backend_postgres_data}
