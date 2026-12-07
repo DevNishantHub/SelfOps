@@ -69,7 +69,7 @@ export default function DashboardPage({ token, signOut }) {
 
   const stats = data && statsOf(data.summary);
   return (
-    <div className="grid gap-6">
+    <div className="task-dashboard grid min-w-0 gap-6 text-white">
       <header className="w-fit rounded-2xl bg-neutral-900 px-5 py-3 text-white">
         <p className="m-0 text-sm font-medium uppercase tracking-widest text-rose-300">HabTrack</p>
         <h1 className="mt-1 text-3xl font-semibold tracking-tight sm:text-4xl">Dashboard</h1>

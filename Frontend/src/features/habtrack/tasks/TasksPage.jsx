@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, navigate, useSearchParams } from "../../../shared/router.jsx";
 import { useQuery } from "../../../shared/useQuery.js";
+import Icon from "../../../shared/ui/Icon.jsx";
 import { useApi } from "../api.js";
 import CategoryPanel from "../categories/CategoryPanel.jsx";
 import DeleteDialog from "./DeleteDialog.jsx";
@@ -87,13 +88,14 @@ export default function TasksPage({ token, signOut, selectedId }) {
   const loaded = options.data && categories.data && summary.data;
 
   return (
-    <main>
+    <main className="tasks-page">
       <DeleteDialog
         target={deleteTarget}
         onCancel={() => setDeleteTarget(null)}
         onConfirm={confirmDelete}
       />
-      <div className="page-heading">
+      <div className="page-heading w-fit rounded-2xl bg-neutral-900 px-5 py-3 text-white">
+        <Icon name="tasks" className="size-7 text-candy" />
         <h1>
           Tasks<span>.</span>
         </h1>

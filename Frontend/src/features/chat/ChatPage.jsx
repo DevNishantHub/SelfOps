@@ -128,10 +128,10 @@ export default function ChatPage({ token, signOut }) {
 
   return (
     <div className="flex h-[calc(100dvh-8.5rem)] min-h-[26rem] flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-white bg-neutral-900 p-4 text-white sm:p-6">
         <div>
           <h1>Chat Agent</h1>
-          <p className="mt-1 text-sm text-neutral-600">
+          <p className="mt-1 text-sm text-neutral-300">
             Ask me to add or change tasks, or what’s on your plate.
           </p>
         </div>
@@ -151,7 +151,7 @@ export default function ChatPage({ token, signOut }) {
         </div>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col raised-card rounded-2xl bg-neutral-950">
+      <div className="flex min-h-0 flex-1 flex-col rounded-2xl border-2 border-white bg-neutral-950 text-white">
         {status.error ? (
           <p role="alert" className="m-6">
             {status.error}

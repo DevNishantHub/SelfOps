@@ -16,7 +16,9 @@
   inherits: false;
 }
 @keyframes spin-angle {
-  to { --angle: 360deg; }
+  to {
+    --angle: 360deg;
+  }
 }
 
 @layer components {
@@ -135,7 +137,11 @@
     font-weight: 600;
     text-decoration: none;
     cursor: pointer;
-    transition: background-color 150ms, border-color 150ms, translate 80ms, box-shadow 150ms;
+    transition:
+      background-color 150ms,
+      border-color 150ms,
+      translate 80ms,
+      box-shadow 150ms;
   }
   .workspace :where(button, a.button):hover:not(:disabled) {
     border-color: rgb(255 255 255 / 0.32);
@@ -182,7 +188,6 @@
     color: white;
     text-decoration: none;
     cursor: pointer;
-
   }
   .moving-border > span {
     display: inline-flex;
@@ -210,7 +215,9 @@
     font-weight: 500;
     text-decoration: none;
     white-space: nowrap;
-    transition: background-color 150ms, color 150ms;
+    transition:
+      background-color 150ms,
+      color 150ms;
   }
   nav[data-collapsed="true"] .nav-item {
     justify-content: center;
@@ -246,7 +253,9 @@
     background: rgb(255 255 255 / 0.04);
     color: white;
     font: inherit;
-    transition: border-color 150ms, box-shadow 150ms;
+    transition:
+      border-color 150ms,
+      box-shadow 150ms;
   }
   .workspace :where(input, select, textarea)::placeholder {
     color: #737373;
@@ -352,7 +361,9 @@
     border-top: 1px solid var(--line);
     border-left: 2px solid transparent;
     text-decoration: none;
-    transition: background-color 150ms, border-color 150ms;
+    transition:
+      background-color 150ms,
+      border-color 150ms;
   }
   .viewer-row span {
     color: var(--muted);
@@ -496,10 +507,19 @@
   .pill::before {
     content: "";
   }
-  [data-status="started"] :is(.dot, .pill::before) { background: white; }
-  [data-status="stalled"] :is(.dot, .pill::before) { background: none; border: 1px dashed #d4d4d4; }
-  [data-status="partially_done"] :is(.dot, .pill::before) { background: var(--candy); }
-  [data-status="done"] :is(.dot, .pill::before) { background: var(--candy); }
+  [data-status="started"] :is(.dot, .pill::before) {
+    background: white;
+  }
+  [data-status="stalled"] :is(.dot, .pill::before) {
+    background: none;
+    border: 1px dashed #d4d4d4;
+  }
+  [data-status="partially_done"] :is(.dot, .pill::before) {
+    background: var(--candy);
+  }
+  [data-status="done"] :is(.dot, .pill::before) {
+    background: var(--candy);
+  }
 
   /* ---------- Task card (used by the form's live preview) ---------- */
   .task {
@@ -515,10 +535,18 @@
     border-radius: 1rem;
     background: rgb(255 255 255 / 0.03);
   }
-  .task[data-status="started"] { --stripe: white; }
-  .task[data-status="stalled"] { --stripe: #a3a3a3; }
-  .task[data-status="partially_done"] { --stripe: #ee7a8d; }
-  .task[data-status="done"] { --stripe: var(--candy); }
+  .task[data-status="started"] {
+    --stripe: white;
+  }
+  .task[data-status="stalled"] {
+    --stripe: #a3a3a3;
+  }
+  .task[data-status="partially_done"] {
+    --stripe: #ee7a8d;
+  }
+  .task[data-status="done"] {
+    --stripe: var(--candy);
+  }
   .task .check {
     display: block;
     width: 1.5rem;
@@ -691,7 +719,11 @@
     border: 1px solid rgb(255 255 255 / 0.15);
     border-radius: 99px;
     background: rgb(255 255 255 / 0.03);
-    transition: background-color 150ms, border-color 150ms, box-shadow 150ms, color 150ms;
+    transition:
+      background-color 150ms,
+      border-color 150ms,
+      box-shadow 150ms,
+      color 150ms;
   }
   .types .choice > span {
     flex-direction: column;
@@ -810,46 +842,94 @@
     .form-page .preview {
       animation: rise 460ms ease-out 140ms both;
     }
-    @keyframes tick-pop { 0% { scale: 0.7; } 100% { scale: 1; } }
-    @keyframes choose { 0% { scale: 0.94; } 100% { scale: 1; } }
-    @keyframes shake {
-      20%, 60% { translate: -4px 0; }
-      40%, 80% { translate: 4px 0; }
+    @keyframes tick-pop {
+      0% {
+        scale: 0.7;
+      }
+      100% {
+        scale: 1;
+      }
     }
-    @keyframes rise { from { opacity: 0; translate: 0 0.75rem; } }
+    @keyframes choose {
+      0% {
+        scale: 0.94;
+      }
+      100% {
+        scale: 1;
+      }
+    }
+    @keyframes shake {
+      20%,
+      60% {
+        translate: -4px 0;
+      }
+      40%,
+      80% {
+        translate: 4px 0;
+      }
+    }
+    @keyframes rise {
+      from {
+        opacity: 0;
+        translate: 0 0.75rem;
+      }
+    }
   }
 }
 
 /* ---- Homepage rules (unchanged) ---- */
 /* Shared proportions for public and signed-in pages. */
-.public-home > main, .public-home > header > div {
+.public-home > main,
+.public-home > header > div {
   max-width: 68rem;
   padding-inline: clamp(1rem, 4vw, 2.5rem);
 }
 .public-home .hero h1 {
   font-size: clamp(2.4rem, 5vw, 4.4rem);
-  letter-spacing: -.055em;
+  letter-spacing: -0.055em;
   line-height: 1.04;
 }
-.public-home .hero {gap:2rem}
-.public-home .hero-art {background:#f7f7f7;border:1px solid #ddd;min-height:18rem}
-.public-home .dashboard-invitation {padding-top:1.5rem;justify-items:start}
-.public-home .dashboard-button {width:auto;min-height:3rem;padding:.9rem 1.5rem;font-size:1.12rem;border-radius:.75rem}
-@media(min-width: 56rem){
- .public-home .hero {grid-template-columns:repeat(2,minmax(0,1fr))}
+.public-home .hero {
+  gap: 2rem;
+}
+.public-home .hero-art {
+  background: #f7f7f7;
+  border: 1px solid #ddd;
+  min-height: 18rem;
+}
+.public-home .dashboard-invitation {
+  padding-top: 1.5rem;
+  justify-items: start;
+}
+.public-home .dashboard-button {
+  width: auto;
+  min-height: 3rem;
+  padding: 0.9rem 1.5rem;
+  font-size: 1.12rem;
+  border-radius: 0.75rem;
+}
+@media (min-width: 56rem) {
+  .public-home .hero {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 /* Flat surfaces and outlined tiles. */
-#root:has(.workspace), .public-home {
+#root:has(.workspace),
+.public-home {
   min-height: 100svh;
   background: black;
   color: white;
 }
-.public-home > header { border-color: white; }
+.public-home > header {
+  border-color: white;
+}
 :is(.public-home, .workspace:has(.signin)) header img {
   background: white;
-  border-radius: .5rem;
+  border-radius: 0.5rem;
 }
-.public-home .hero { min-height: 70svh; }
+.public-home .hero {
+  min-height: 70svh;
+}
 .public-home .hero-art {
   background: #dc1639;
   border: 1px solid white;
@@ -864,10 +944,21 @@
   background: #dc1639;
   color: white;
 }
-:is(.raised-card:not(.fintrack-dashboard-card), .panel, .category-tools, .calendar-panel, .workspace .signin article,
-    .public-home .chart-preview, .public-home .task-preview, dialog.delete-card, dialog.modal) {
+:is(
+  .raised-card:not(.fintrack-dashboard-card),
+  .panel,
+  .category-tools,
+  .calendar-panel,
+  .workspace .signin article,
+  .public-home .chart-preview,
+  .public-home .task-preview,
+  dialog.delete-card,
+  dialog.modal
+) {
   border: 1px solid #dc1639;
-  box-shadow: 0 3px 0 #83162a, 0 8px 16px -6px rgb(0 0 0 / 35%);
+  box-shadow:
+    0 3px 0 #83162a,
+    0 8px 16px -6px rgb(0 0 0 / 35%);
 }
 
 .fintrack-dashboard-card {
@@ -894,18 +985,34 @@
 }
 
 @layer components {
-  .workspace-grid :where(.bg-black, .bg-neutral-950, .bg-neutral-900, .panel, .calendar-panel, .moving-border) {
+  .workspace-grid
+    :where(.bg-black, .bg-neutral-950, .bg-neutral-900, .panel, .calendar-panel, .moving-border) {
     color: white;
     color-scheme: dark;
   }
 }
 
-.form-page:has(.task-composer) { max-width: 42rem; margin-inline: auto; }
-.task-composer .panel { background: #151515; }
-.task-settings { border-top: 1px solid #383838; }
-.task-settings summary { padding-block: .85rem; cursor: pointer; font-weight: 600; }
-.task-settings .field { margin-bottom: 1rem; }
-.task-composer .form-actions { position: static; }
+.form-page:has(.task-composer) {
+  max-width: 42rem;
+  margin-inline: auto;
+}
+.task-composer .panel {
+  background: #151515;
+}
+.task-settings {
+  border-top: 1px solid #383838;
+}
+.task-settings summary {
+  padding-block: 0.85rem;
+  cursor: pointer;
+  font-weight: 600;
+}
+.task-settings .field {
+  margin-bottom: 1rem;
+}
+.task-composer .form-actions {
+  position: static;
+}
 
 .task-composer .task-field-pair {
   display: grid;
@@ -914,13 +1021,18 @@
   align-items: end;
   margin-bottom: 1rem;
 }
-.task-field-pair .field { margin: 0; }
-.task-field-pair select { width: 100%; text-transform: capitalize; }
+.task-field-pair .field {
+  margin: 0;
+}
+.task-field-pair select {
+  width: 100%;
+  text-transform: capitalize;
+}
 .task-composer .form label.repeat-option {
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  gap: .6rem;
+  gap: 0.6rem;
   min-height: 2.75rem;
   margin: 0;
   cursor: pointer;
@@ -933,11 +1045,22 @@
   margin: 0;
   accent-color: #e31341;
 }
-.task-composer .deadline-row { display: grid; gap: .5rem; }
-.task-composer .deadline-row input { width: 100%; min-width: 0; }
-.task-composer .task-settings { border-bottom: 0; }
+.task-composer .deadline-row {
+  display: grid;
+  gap: 0.5rem;
+}
+.task-composer .deadline-row input {
+  width: 100%;
+  min-width: 0;
+}
+.task-composer .task-settings {
+  border-bottom: 0;
+}
 @media (max-width: 34rem) {
-  .task-composer .task-field-pair { grid-template-columns: 1fr; gap: .4rem; }
+  .task-composer .task-field-pair {
+    grid-template-columns: 1fr;
+    gap: 0.4rem;
+  }
 }
 
 dialog.delete-card {
@@ -949,12 +1072,33 @@ dialog.delete-card {
   border: 1px solid #444;
   border-radius: 1rem;
 }
-.delete-card::backdrop { background: rgb(0 0 0 / 75%); }
-.delete-card h2 { font-size: 1.5rem; font-weight: 700; }
-.delete-card p { margin: .65rem 0 1.5rem; color: #ccc; overflow-wrap: anywhere; }
-.delete-actions { display: flex; justify-content: flex-end; gap: .65rem; }
-.delete-actions button { padding: .55rem 1rem; border: 1px solid #555; border-radius: .6rem; }
-.delete-actions .primary { color: white; background: #cc1039; border-color: #cc1039; }
+.delete-card::backdrop {
+  background: rgb(0 0 0 / 75%);
+}
+.delete-card h2 {
+  font-size: 1.5rem;
+  font-weight: 700;
+}
+.delete-card p {
+  margin: 0.65rem 0 1.5rem;
+  color: #ccc;
+  overflow-wrap: anywhere;
+}
+.delete-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.65rem;
+}
+.delete-actions button {
+  padding: 0.55rem 1rem;
+  border: 1px solid #555;
+  border-radius: 0.6rem;
+}
+.delete-actions .primary {
+  color: white;
+  background: #cc1039;
+  border-color: #cc1039;
+}
 
 /* Earlier occurrences of a repeating task (Task details). */
 .occurrences {
@@ -977,4 +1121,36 @@ dialog.delete-card {
 }
 .task-detail section[aria-label="Earlier occurrences"] {
   margin-top: 1.25rem;
+}
+
+.workspace .fintrack-page .ghost-button {
+  background: #262626;
+  color: #fafafa;
+  border: 1px solid #737373;
+}
+.workspace .fintrack-page .ghost-button:hover:not(:disabled) {
+  background: #393939;
+  border-color: #aaa;
+}
+.workspace .fintrack-page [role="search"] label { color: #ddd; }
+.workspace .fintrack-page [role="search"] :is(input, select) {
+  background-color: #202020;
+  border-color: #737373;
+  color: white;
+  color-scheme: dark;
+  max-width: 100%;
+}
+
+/* Use the dashboard card outline throughout the finance workspace. */
+.workspace .task-dashboard .raised-card,
+.workspace .tasks-page :is(.page-heading, .panel, .category-tools, .viewer-prompt),
+.workspace .fintrack-panel,
+.workspace .fintrack-page :is(.raised-card, .fintrack-dashboard-card, [role="search"], dialog.modal) {
+  border: 2px solid white;
+  box-shadow: none;
+}
+.workspace .fintrack-page :is(.border, .border-t, .border-b, button, input, select, textarea),
+.workspace .fintrack-page .ghost-button:hover:not(:disabled),
+.workspace .fintrack-page [role="search"] :is(input, select) {
+  border-color: white;
 }
