@@ -194,7 +194,7 @@ func (t *toolbox) call(ctx context.Context, name string, args map[string]any) (m
 
 // maxWrites caps the changes one chat message may make, so a confused or
 // manipulated model cannot loop through the ledger.
-const maxWrites = 6
+const maxWrites = 10
 
 // isWrite reports whether a tool changes stored data. reconcile_account is not
 // one: from chat it only prepares a preview that the user must confirm.

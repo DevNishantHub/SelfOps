@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	maxSteps       = 6               // most model calls for one user message (tool rounds + the final answer)
+	maxSteps       = 8               // most model calls for one user message (tool rounds + the final answer)
 	maxTokens      = 4096            // longest answer the model may write (thinking models spend part of this)
 	minStepTime    = 8 * time.Second // do not start another model call with less time than this left
 	temperature    = 0.3
@@ -236,8 +236,13 @@ func cleanHistory(in []Message) ([]Message, error) {
 		if m.Text == "" {
 			continue
 		}
-		if len([]rune(m.Text)) > maxMessageLen {
-			return nil, userInputError(fmt.Sprintf("a message can be at most %d characters", maxMessageLen))
+		if r := []rune(m.Text); len(r) > maxMessageLen {
+			if m.Role == "user" {
+				return nil, userInputError(fmt.Sprintf("a message can be at most %d characters", maxMessageLen))
+			}
+			// The assistant's own long replies come back as history; shorten them
+			// instead of blocking the user's next message.
+			m.Text = string(r[:maxMessageLen-1]) + "…"
 		}
 		total += len(m.Text)
 		out = append(out, m)

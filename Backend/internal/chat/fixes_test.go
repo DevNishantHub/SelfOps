@@ -242,3 +242,17 @@ func TestPromptMentionsMoneyOnlyWhenEnabled(t *testing.T) {
 		t.Error("money rules missing")
 	}
 }
+
+func TestLongAssistantReplyDoesNotBlockNextMessage(t *testing.T) {
+	long := strings.Repeat("a", maxMessageLen+500)
+	g := &fakeGemini{script: []string{textResponse("ok")}}
+	history := []Message{{Role: "user", Text: "hi"}, {Role: "assistant", Text: long}, {Role: "user", Text: "thanks"}}
+	if _, err := newAgent(t, g, &fakeStore{}).Reply(context.Background(), history, "UTC"); err != nil {
+		t.Fatalf("long assistant history rejected: %v", err)
+	}
+	// New user messages are still validated.
+	history[2].Text = long
+	if _, err := newAgent(t, &fakeGemini{}, &fakeStore{}).Reply(context.Background(), history, "UTC"); !IsUserInput(err) {
+		t.Fatalf("overlong user message accepted: %v", err)
+	}
+}
