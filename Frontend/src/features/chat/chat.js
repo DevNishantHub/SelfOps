@@ -19,6 +19,36 @@ export function makeMessage(role, text, actions = [], widgets = []) {
   };
 }
 
+// Only these fields of a saved record go back to the model as context. Free
+// text such as notes is left out, so it cannot be replayed as instructions.
+const CONTEXT_FIELDS = [
+  "id",
+  "name",
+  "kind",
+  "type",
+  "frequency",
+  "amount_minor",
+  "spent_on",
+  "received_on",
+  "transferred_on",
+  "txn_on",
+  "saved_on",
+  "next_due_on",
+  "category_name",
+  "account_name",
+  "source_name",
+  "holding_name",
+];
+const compactRecord = ({ collection, record }) => ({
+  collection,
+  ...Object.fromEntries(
+    CONTEXT_FIELDS.filter((k) => record?.[k] != null).map((k) => [
+      k,
+      typeof record[k] === "string" ? record[k].slice(0, 60) : record[k],
+    ]),
+  ),
+});
+
 /** The part of the conversation the server needs: roles and text only. */
 export const toHistory = (messages) =>
   messages.map(({ role, text, savedRecords }) => ({
@@ -26,7 +56,7 @@ export const toHistory = (messages) =>
     text: savedRecords?.length
       ? text.slice(0, 1400) +
         "\nSaved in chat (record data): " +
-        JSON.stringify(savedRecords.slice(-3)).slice(0, 2400)
+        JSON.stringify(savedRecords.slice(-3).map(compactRecord))
       : text,
   }));
 
@@ -38,7 +68,7 @@ export function loadMessages(storage) {
     return saved
       .filter((m) => (m?.role === "user" || m?.role === "assistant") && typeof m.text === "string")
       .map((m) => ({
-        id: String(m.id ?? ""),
+        id: m.id ? String(m.id) : makeMessage(m.role, "").id, // never share an empty id
         role: m.role,
         savedRecords: Array.isArray(m.savedRecords) ? m.savedRecords : [],
         text: m.text,
@@ -50,12 +80,38 @@ export function loadMessages(storage) {
   }
 }
 
-/** Saves the latest messages for this tab (cleared when the tab closes). */
+/** Rows of a record list are not worth storing: after a reload the card asks to be refreshed. */
+const slim = (messages) =>
+  messages.map((m) => ({
+    ...m,
+    widgets: (m.widgets ?? []).map((w) =>
+      w.kind === "list_records" && w.money
+        ? { ...w, money: { ...w.money, records: [], expired: true } }
+        : w,
+    ),
+  }));
+
+/**
+ * Saves the latest messages for this tab (cleared when the tab closes). If the
+ * browser's storage is full, the oldest half is dropped until it fits.
+ */
 export function saveMessages(storage, messages) {
   try {
-    if (messages.length) storage.setItem(KEY, JSON.stringify(messages.slice(-KEEP)));
-    else storage.removeItem(KEY);
+    if (!messages.length) {
+      storage.removeItem(KEY);
+      return;
+    }
+    let keep = slim(messages.slice(-KEEP));
+    while (keep.length) {
+      try {
+        storage.setItem(KEY, JSON.stringify(keep));
+        return;
+      } catch {
+        keep = keep.slice(Math.ceil(keep.length / 2));
+      }
+    }
+    storage.removeItem(KEY);
   } catch {
-    // Storage can be full or blocked; the chat still works without it.
+    // Storage can be blocked; the chat still works without it.
   }
 }

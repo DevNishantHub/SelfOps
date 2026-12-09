@@ -37,6 +37,7 @@ export default function ChatPage({ token, signOut }) {
   const endRef = useRef(null);
   const inputRef = useRef(null);
   const request = useRef(null);
+  const sending = useRef(false); // true while a message is in flight (state would be stale on a fast double submit)
 
   useEffect(() => saveMessages(sessionStorage, messages), [messages]);
   useEffect(() => {
@@ -56,7 +57,8 @@ export default function ChatPage({ token, signOut }) {
   const send = useCallback(
     async (text, base, previous) => {
       const clean = text.trim();
-      if (!clean || busy) return;
+      if (!clean || sending.current) return;
+      sending.current = true;
       const next = [...base, previous ?? makeMessage("user", clean)];
       setMessages(next);
       setDraft("");
@@ -65,12 +67,13 @@ export default function ChatPage({ token, signOut }) {
       const controller = new AbortController();
       request.current = controller;
       try {
+        // No idempotency key: a failed chat message reports no change, so it can
+        // be sent again safely, and a stored failure would only block the retry.
         const res = await api(
           "/chat/messages",
           "POST",
           { messages: toHistory(next), timezone: timezone() },
           controller.signal,
-          { "Idempotency-Key": "chat-" + next.at(-1).id },
         );
         const reply = makeMessage(
           "assistant",
@@ -83,11 +86,12 @@ export default function ChatPage({ token, signOut }) {
         if (e.name === "AbortError" || e.name === SIGNED_OUT) return;
         setError(e.message);
       } finally {
+        sending.current = false;
         setBusy(false);
         inputRef.current?.focus();
       }
     },
-    [api, busy],
+    [api],
   );
 
   async function completeTask(id) {

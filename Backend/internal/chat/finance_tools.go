@@ -43,10 +43,9 @@ func (t *toolbox) financeSummary(ctx context.Context, args map[string]any) (map[
 	if a.From != "" && a.To != "" && a.From > a.To {
 		return nil, userError("from must not be after to")
 	}
+	// Read-only: recurring rules are applied when the FinTrack dashboard opens,
+	// never as a side effect of a question asked in chat.
 	today := t.now().In(t.loc).Format("2006-01-02")
-	if _, err := t.finance.RunRecurring(ctx, today); err != nil {
-		return nil, err
-	}
 	s, err := t.finance.Summary(ctx, fintrack.SummaryQuery{From: a.From, To: a.To, Today: today})
 	if err != nil {
 		return nil, err
@@ -80,6 +79,7 @@ func (t *toolbox) financeSummary(ctx context.Context, args map[string]any) (map[
 		"investments_gain":     rupees(s.InvestmentGainMinor),
 		"liabilities":          rupees(s.LiabilitiesMinor),
 	}
+	out["note"] = "Recurring rules that are due are added when the FinTrack dashboard is opened, so very recent recurring entries may not be counted yet."
 	if s.SavingsRateBP != nil {
 		out["savings_rate_percent"] = float64(*s.SavingsRateBP) / 100
 	}

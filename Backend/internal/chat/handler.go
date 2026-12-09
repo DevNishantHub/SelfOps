@@ -12,7 +12,7 @@ import (
 
 const (
 	maxBody      = 256 << 10        // bytes accepted in one request
-	replyTimeout = 50 * time.Second // longest one chat reply may take
+	replyTimeout = 55 * time.Second // longest one chat reply may take
 )
 
 // Handler serves the chat endpoints. It is built with a nil Agent when no

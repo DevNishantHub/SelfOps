@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -116,11 +117,43 @@ type Client struct {
 	APIKey  string
 	Model   string       // e.g. "gemini-3.5-flash-lite"
 	BaseURL string       // empty means Google's production endpoint (tests point it elsewhere)
-	HTTP    *http.Client // nil means a client with a 40 second timeout
+	HTTP    *http.Client // nil means a client with a 25 second timeout
+	// RPM caps Gemini calls per minute (0 = no cap). One chat message can need
+	// several calls, so this protects the free-tier quota better than counting
+	// chat messages. Over the cap, generate fails fast with ErrBusy.
+	RPM int
+
+	mu    sync.Mutex
+	calls []time.Time
+}
+
+// allow records one call and reports whether it is within the RPM cap.
+func (c *Client) allow() bool {
+	if c.RPM <= 0 {
+		return true
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cutoff := time.Now().Add(-time.Minute)
+	recent := c.calls[:0]
+	for _, t := range c.calls {
+		if t.After(cutoff) {
+			recent = append(recent, t)
+		}
+	}
+	if len(recent) >= c.RPM {
+		c.calls = recent
+		return false
+	}
+	c.calls = append(recent, time.Now())
+	return true
 }
 
 // generate sends one request and returns the model's answer.
 func (c *Client) generate(ctx context.Context, req request) (*response, error) {
+	if !c.allow() {
+		return nil, ErrBusy
+	}
 	body, err := json.Marshal(req)
 	if err != nil {
 		return nil, err
@@ -139,7 +172,7 @@ func (c *Client) generate(ctx context.Context, req request) (*response, error) {
 
 	client := c.HTTP
 	if client == nil {
-		client = &http.Client{Timeout: 40 * time.Second}
+		client = &http.Client{Timeout: 25 * time.Second}
 	}
 	res, err := client.Do(httpReq)
 	if err != nil {

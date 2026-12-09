@@ -119,10 +119,67 @@ function Summary({ m }) {
           <progress
             aria-label={b.category + " budget"}
             value={Math.max(0, b.spent_this_month)}
-            max={b.budget}
+            max={Math.max(b.budget, 1)}
           />
         </div>
       ))}
+    </section>
+  );
+}
+function ReconcilePreview({ requestKey, m, api, onSaved }) {
+  const [state, setState] = useState({ busy: false, error: "" });
+  const [dismissed, setDismissed] = useState(false);
+  const a = m.account;
+  const shown = (v) => formatMoney(a.liability ? Math.abs(v) : v);
+  if (dismissed)
+    return (
+      <section className={card}>
+        <p>Reconciliation dismissed. Nothing was changed.</p>
+      </section>
+    );
+  async function confirm() {
+    setState({ busy: true, error: "" });
+    try {
+      const r = await api(
+        "/fintrack/accounts/" + a.id + "/reconcile",
+        "POST",
+        { balance_minor: m.entered_minor, checked_on: m.checked_on },
+        undefined,
+        requestKey ? { "Idempotency-Key": requestKey } : undefined,
+      );
+      onSaved({
+        collection: "accounts",
+        record: r.account,
+        balances: [r.account],
+        drift_minor: r.drift_minor,
+      });
+    } catch (e) {
+      setState({ busy: false, error: e.message });
+    }
+  }
+  return (
+    <section className={card} aria-label="Reconcile account">
+      <h3>Reconcile · {a.name}</h3>
+      <div>
+        Books show · {shown(a.balance_minor)}
+        {a.liability ? " owed" : ""}
+      </div>
+      <div>
+        You entered · {shown(m.entered_minor)} on {m.checked_on}
+      </div>
+      <p>
+        Confirming moves this account&apos;s opening balance so the books match. Nothing has been
+        changed yet.
+      </p>
+      {state.error && <p role="alert">{state.error}</p>}
+      <div className="flex gap-2">
+        <button type="button" disabled={state.busy} onClick={confirm}>
+          Confirm
+        </button>
+        <button type="button" disabled={state.busy} onClick={() => setDismissed(true)}>
+          Dismiss
+        </button>
+      </div>
     </section>
   );
 }
@@ -265,6 +322,8 @@ export default function MoneyWidget({ requestKey, widget, api, onSaved }) {
   const [draftOpen, setDraftOpen] = useState(true);
   if (widget.kind === "finance_summary") return <Summary m={m} />;
   if (widget.kind === "money_saved") return <MoneyConfirmation money={m} />;
+  if (widget.kind === "reconcile_preview")
+    return <ReconcilePreview requestKey={requestKey} m={m} api={api} onSaved={onSaved} />;
   if (!fieldsByCollection[m.collection]) return null;
   const editor = (r) => (
     <Editor
@@ -300,6 +359,7 @@ export default function MoneyWidget({ requestKey, widget, api, onSaved }) {
         {m.collection} · {m.total} matching
       </h3>
       {m.confirmation && <MoneyConfirmation money={m.confirmation} />}
+      {m.expired && <p>Records are not kept after a reload. Ask again to see them.</p>}
       {(m.records ?? []).map((r) => (
         <div key={r.id}>
           {describe(r)}{" "}

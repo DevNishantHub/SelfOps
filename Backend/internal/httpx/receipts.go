@@ -6,12 +6,82 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
-
 	"regexp"
+	"sync/atomic"
 	"time"
 )
+
+const (
+	maxReceiptBody  = 256 << 10
+	payloadLifetime = 24 * time.Hour     // stored responses are replayed for this long
+	tombstoneLife   = 7 * 24 * time.Hour // after this a key is forgotten completely
+	sweepEvery      = time.Minute        // housekeeping runs at most this often
+	receiptFinishIn = 5 * time.Second    // time allowed to record an outcome
+)
+
+// receiptStore is the storage Once needs. The SQL version is below; tests use
+// an in-memory one.
+type receiptStore interface {
+	// claim reserves key for fingerprint fp and reports whether this call won it.
+	claim(ctx context.Context, key string, fp []byte) (bool, error)
+	// lookup returns what is stored for key. status is 0 while the first
+	// request is still running (or was abandoned) and body is nil once expired.
+	lookup(ctx context.Context, key string) (fp []byte, status int, body []byte, err error)
+	// finish records the outcome of a request that succeeded.
+	finish(ctx context.Context, key string, status int, body []byte) error
+	// release forgets key so the same request may be sent again.
+	release(ctx context.Context, key string) error
+	// sweep drops expired payloads and old keys.
+	sweep(ctx context.Context) error
+}
+
+type sqlReceipts struct {
+	db        *sql.DB
+	lastSweep atomic.Int64 // unix nanoseconds
+}
+
+func (s *sqlReceipts) claim(ctx context.Context, key string, fp []byte) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `INSERT INTO request_receipts(request_key,fingerprint) VALUES($1,$2) ON CONFLICT DO NOTHING`, key, fp)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+func (s *sqlReceipts) lookup(ctx context.Context, key string) ([]byte, int, []byte, error) {
+	var fp, body []byte
+	var status sql.NullInt64
+	err := s.db.QueryRowContext(ctx, `SELECT fingerprint,status,response FROM request_receipts WHERE request_key=$1`, key).Scan(&fp, &status, &body)
+	return fp, int(status.Int64), body, err
+}
+
+func (s *sqlReceipts) finish(ctx context.Context, key string, status int, body []byte) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE request_receipts SET status=$2,response=$3 WHERE request_key=$1`, key, status, body)
+	return err
+}
+
+func (s *sqlReceipts) release(ctx context.Context, key string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM request_receipts WHERE request_key=$1`, key)
+	return err
+}
+
+// sweep is throttled: the old code ran an UPDATE on every keyed request.
+func (s *sqlReceipts) sweep(ctx context.Context) error {
+	now := time.Now().UnixNano()
+	last := s.lastSweep.Load()
+	if now-last < int64(sweepEvery) || !s.lastSweep.CompareAndSwap(last, now) {
+		return nil
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM request_receipts WHERE created_at < now()-make_interval(secs => $1)`, tombstoneLife.Seconds()); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE request_receipts SET response=NULL WHERE response IS NOT NULL AND created_at < now()-make_interval(secs => $1)`, payloadLifetime.Seconds())
+	return err
+}
 
 // Buffer only the JSON response. Deadline changes still reach the server.
 type receiptBuffer struct {
@@ -35,12 +105,28 @@ func (b *receiptBuffer) Unwrap() http.ResponseWriter { return b.underlying }
 
 var receiptKey = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,100}$`)
 
-// Once claims an authenticated single-owner write before dispatch. An abandoned
-// claim has an unknown outcome and must never dispatch a second time.
+// Once makes a write with an Idempotency-Key header safe to send twice.
+//
+//   - The first request with a key runs. If it succeeds (status below 400) its
+//     response is stored and replayed for later requests with the same key and
+//     body.
+//   - If it fails (any 4xx or 5xx, or a panic) the key is released, so the
+//     client can fix the problem and retry. A failure response means the
+//     handler finished and reported that nothing was saved.
+//   - If the process dies mid-request the outcome is unknown, so the key stays
+//     claimed and later requests answer 409 until the key expires. That is
+//     deliberate: money must never be written twice by a blind retry.
+//
+// Only the status and JSON body are replayed. Write handlers set no other
+// headers (X-Total-Count belongs to GET lists, which Once never touches).
 func Once(db *sql.DB, next http.Handler) http.Handler {
+	return onceWith(&sqlReceipts{db: db}, next)
+}
+
+func onceWith(store receiptStore, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := r.Header.Get("Idempotency-Key")
-		if key == "" || r.Method == "GET" {
+		if key == "" || r.Method == http.MethodGet {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -50,58 +136,73 @@ func Once(db *sql.DB, next http.Handler) http.Handler {
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
 		}
 		if !receiptKey.MatchString(key) {
-			fail(400, "Invalid request key.")
+			fail(http.StatusBadRequest, "Invalid request key.")
 			return
 		}
-		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 256<<10))
+		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxReceiptBody))
 		if err != nil {
-			fail(400, "Invalid request body.")
+			var tooBig *http.MaxBytesError
+			if errors.As(err, &tooBig) {
+				fail(http.StatusRequestEntityTooLarge, "Request body is too large.")
+				return
+			}
+			fail(http.StatusBadRequest, "Invalid request body.")
 			return
 		}
 		digest := sha256.Sum256(append([]byte(r.Method+" "+r.URL.RequestURI()+"\n"), data...))
 		ctx := r.Context()
-		_, err = db.ExecContext(ctx, `UPDATE request_receipts SET response=NULL WHERE response IS NOT NULL AND created_at < now()-interval '24 hours'`)
-		if err != nil {
-			fail(503, "Request tracking unavailable.")
+		if err := store.sweep(ctx); err != nil {
+			fail(http.StatusServiceUnavailable, "Request tracking unavailable.")
 			return
 		}
-		res, err := db.ExecContext(ctx, `INSERT INTO request_receipts(request_key,fingerprint) VALUES($1,$2) ON CONFLICT DO NOTHING`, key, digest[:])
+		won, err := store.claim(ctx, key, digest[:])
 		if err != nil {
-			fail(503, "Request tracking unavailable.")
+			fail(http.StatusServiceUnavailable, "Request tracking unavailable.")
 			return
 		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			fail(503, "Request tracking unavailable.")
-			return
-		}
-		if n == 0 {
-			var hash, body []byte
-			var status sql.NullInt64
-			err = db.QueryRowContext(ctx, `SELECT fingerprint,status,response FROM request_receipts WHERE request_key=$1`, key).Scan(&hash, &status, &body)
-			if err != nil || !bytes.Equal(hash, digest[:]) || !status.Valid || body == nil {
-				fail(409, "This request was already submitted. Check your records before starting another.")
+		if !won {
+			hash, status, body, err := store.lookup(ctx, key)
+			if err != nil || !bytes.Equal(hash, digest[:]) || status == 0 || body == nil {
+				fail(http.StatusConflict, "This request was already submitted. Check your records before starting another.")
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Cache-Control", "no-store")
-			w.WriteHeader(int(status.Int64))
+			w.WriteHeader(status)
 			_, _ = w.Write(body)
 			return
 		}
+
+		// From here on this call owns the claim. Unless an outcome is recorded
+		// (or the claim is deliberately kept), a panic must release it.
+		settled := false
+		defer func() {
+			if settled {
+				return
+			}
+			rel, cancel := context.WithTimeout(context.WithoutCancel(ctx), receiptFinishIn)
+			defer cancel()
+			_ = store.release(rel, key)
+		}()
+
 		r.Body = io.NopCloser(bytes.NewReader(data))
 		buffer := &receiptBuffer{header: make(http.Header), underlying: w}
 		next.ServeHTTP(buffer, r)
 		buffer.WriteHeader(http.StatusOK)
-		finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+
+		finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), receiptFinishIn)
 		defer cancel()
-		if buffer.status >= 400 && buffer.status < 500 {
-			_, err = db.ExecContext(finish, `DELETE FROM request_receipts WHERE request_key=$1`, key)
+		if buffer.status >= 400 {
+			err = store.release(finish, key)
 		} else {
-			_, err = db.ExecContext(finish, `UPDATE request_receipts SET status=$2,response=$3 WHERE request_key=$1`, key, buffer.status, buffer.body.Bytes())
+			err = store.finish(finish, key, buffer.status, buffer.body.Bytes())
 		}
+		settled = true
 		if err != nil {
-			fail(503, "Unable to confirm this request. Check your records.")
+			// The write may have happened but could not be recorded. The claim
+			// stays (finish failed) or was never needed (release failed), so a
+			// retry cannot silently double-write.
+			fail(http.StatusServiceUnavailable, "Unable to confirm this request. Check your records.")
 			return
 		}
 		for k, v := range buffer.Header() {

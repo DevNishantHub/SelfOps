@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,7 +31,7 @@ var references = map[string]string{"category": "categories", "account": "account
 
 func fieldSchema(k string) map[string]any {
 	if references[k] != "" {
-		return str("Existing " + k + " name")
+		return str("Existing " + k + " name. If two share a name, use id:<number> from list_records.")
 	}
 	switch k {
 	case "amount", "balance", "opening_balance", "current_value":
@@ -39,6 +40,9 @@ func fieldSchema(k string) map[string]any {
 		return flag(k)
 	case "id", "limit", "offset", "interest_rate_bp":
 		return num(k)
+	case "clear_fields":
+		return map[string]any{"type": "array", "items": map[string]any{"type": "string"},
+			"description": "Reference fields to remove (for example holding or category). A null value never clears anything; name the field here."}
 	case "collection":
 		return str("Collection: expenses, income, transfers, savings, investments, holdings, accounts, recurring, categories, income-sources or budgets")
 	}
@@ -59,9 +63,9 @@ func recordDeclarations() []functionDecl {
 		all += " " + c.fields
 	}
 	add("draft_entry", "Prepare an editable entry without saving.", all, []string{"collection"})
-	add("update_record", "Change only supplied fields of an existing record.", all+" id", []string{"collection", "id"})
+	add("update_record", "Change only supplied fields of an existing record.", all+" id clear_fields", []string{"collection", "id"})
 	add("list_records", "Find records. Set lookup_only when locating a record for another tool.", "collection category account holding kind type from to limit offset lookup_only", []string{"collection"})
-	add("reconcile_account", "Record the supplied actual account balance.", "account balance checked_on", []string{"account", "balance"})
+	add("reconcile_account", "Prepare a reconciliation with the real account balance. Nothing is saved: the user reviews a card and presses Confirm.", "account balance checked_on", []string{"account", "balance"})
 	return out
 }
 
@@ -86,6 +90,20 @@ func names[In, Out any](ctx context.Context, repo fintrack.Repo[In, Out], identi
 	}
 }
 func (t *toolbox) options(ctx context.Context, c string) ([]namedRecord, error) {
+	if rows, ok := t.refs[c]; ok {
+		return rows, nil
+	}
+	rows, err := t.loadOptions(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	if t.refs == nil {
+		t.refs = map[string][]namedRecord{}
+	}
+	t.refs[c] = rows
+	return rows, nil
+}
+func (t *toolbox) loadOptions(ctx context.Context, c string) ([]namedRecord, error) {
 	switch c {
 	case "accounts":
 		return names(ctx, t.finance.Accounts(), func(v fintrack.Account) namedRecord { return namedRecord{v.ID, v.Name} })
@@ -98,33 +116,56 @@ func (t *toolbox) options(ctx context.Context, c string) ([]namedRecord, error) 
 	}
 	return nil, userError("unknown reference collection")
 }
+
+// resolve turns a name (or "id:<n>") into a record id. Two records whose names
+// differ only by case are ambiguous by name; the error lists their ids so the
+// model can pick one with id:<n> after asking the user.
 func (t *toolbox) resolve(ctx context.Context, c string, v any) (int64, error) {
 	name, ok := v.(string)
-	if !ok || strings.TrimSpace(name) == "" {
+	name = strings.TrimSpace(name)
+	if !ok || name == "" {
 		return 0, userError("expected a name for " + c)
 	}
 	rows, err := t.options(ctx, c)
 	if err != nil {
 		return 0, err
 	}
+	if rest, found := strings.CutPrefix(strings.ToLower(name), "id:"); found {
+		n, perr := strconv.ParseInt(strings.TrimSpace(rest), 10, 64)
+		for _, r := range rows {
+			if perr == nil && r.ID == n {
+				return n, nil
+			}
+		}
+		return 0, userError("no " + c + " record with " + name)
+	}
+	var matches []string
 	var id int64
 	for _, r := range rows {
-		if strings.EqualFold(r.Name, strings.TrimSpace(name)) {
-			if id != 0 {
-				return 0, userError("ambiguous name: " + name)
-			}
+		if strings.EqualFold(r.Name, name) {
 			id = r.ID
+			matches = append(matches, r.Name+" (id:"+strconv.FormatInt(r.ID, 10)+")")
 		}
 	}
-	if id == 0 {
+	switch len(matches) {
+	case 0:
 		return 0, userError("unknown " + c + " name: " + name)
+	case 1:
+		return id, nil
 	}
-	return id, nil
+	return 0, userError("ambiguous name: " + name + " matches " + strings.Join(matches, ", ") + ". Ask the user which one, then use id:<number>.")
 }
-func minor(v any) (int64, error) {
+
+// minor converts rupees to paise. Amounts cannot be negative; only opening
+// balances and reconciliation balances may be (see signedMinor).
+func minor(v any) (int64, error) { return toMinor(v, false) }
+
+func signedMinor(v any) (int64, error) { return toMinor(v, true) }
+
+func toMinor(v any, signed bool) (int64, error) {
 	n, ok := v.(float64)
-	if !ok || math.Abs(n) > float64(fintrack.MaxMinor)/100 || math.Round(n*100)/100 != n {
-		return 0, userError("use a rupee amount with at most two decimals within the FinTrack limit")
+	if !ok || math.IsNaN(n) || math.IsInf(n, 0) || math.Abs(n) > float64(fintrack.MaxMinor)/100 || math.Round(n*100)/100 != n || (n < 0 && !signed) {
+		return 0, userError("use a rupee amount with at most two decimals within the FinTrack limit (negative only for opening balances)")
 	}
 	return int64(math.Round(n * 100)), nil
 }
@@ -133,11 +174,13 @@ func (t *toolbox) moneyRecord(ctx context.Context, tool string, args map[string]
 		return nil, nil, userError("unknown tool " + tool)
 	}
 	if tool == "reconcile_account" {
+		// Reconciling rewrites an account's opening balance, so chat never does
+		// it on its own: it prepares a preview and the user confirms in the card.
 		id, err := t.resolve(ctx, "accounts", args["account"])
 		if err != nil {
 			return nil, nil, err
 		}
-		balance, err := minor(args["balance"])
+		balance, err := signedMinor(args["balance"])
 		if err != nil {
 			return nil, nil, err
 		}
@@ -149,12 +192,15 @@ func (t *toolbox) moneyRecord(ctx context.Context, tool string, args map[string]
 		if err != nil {
 			return nil, nil, err
 		}
-		r, err := t.finance.Reconcile(ctx, id, in)
+		acc, err := t.finance.Accounts().Get(ctx, id)
 		if err != nil {
 			return nil, nil, err
 		}
-		out := map[string]any{"collection": "accounts", "record": r.Account, "balances": []fintrack.Account{r.Account}, "drift_minor": r.DriftMinor}
-		return out, &Action{Kind: "account_reconciled", Money: out}, nil
+		return map[string]any{
+			"collection": "accounts", "account": acc, "entered_minor": in.BalanceMinor, "checked_on": in.CheckedOn,
+			"status":      "not_saved",
+			"instruction": "Nothing was changed. Tell the user to review the card and press Confirm to apply this reconciliation.",
+		}, nil, nil
 	}
 	var c collectionSpec
 	for _, x := range collections {
@@ -185,18 +231,19 @@ func (t *toolbox) moneyRecord(ctx context.Context, tool string, args map[string]
 		key := k
 		if ref := references[k]; ref != "" {
 			key += "_id"
-			if v != nil {
-				id, err := t.resolve(ctx, ref, v)
-				if err != nil {
-					return nil, nil, err
-				}
-				v = id
+			if v == nil {
+				continue // null never clears a link; update_record uses clear_fields
 			}
+			id, err := t.resolve(ctx, ref, v)
+			if err != nil {
+				return nil, nil, err
+			}
+			v = id
 		}
 		if k == "amount" || k == "opening_balance" || k == "current_value" {
 			key += "_minor"
 			if v != nil {
-				n, err := minor(v)
+				n, err := toMinor(v, k == "opening_balance")
 				if err != nil {
 					return nil, nil, err
 				}
@@ -204,6 +251,17 @@ func (t *toolbox) moneyRecord(ctx context.Context, tool string, args map[string]
 			}
 		}
 		fields[key] = v
+	}
+	if tool == "update_record" {
+		if raw, ok := args["clear_fields"].([]any); ok {
+			for _, x := range raw {
+				k, _ := x.(string)
+				if references[k] == "" || !slices.Contains(strings.Fields(c.fields), k) {
+					return nil, nil, userError("clear_fields can only name reference fields of " + c.name)
+				}
+				fields[k+"_id"] = nil
+			}
+		}
 	}
 	if tool != "update_record" && tool != "list_records" {
 		for _, date := range []string{"spent_on", "received_on", "saved_on", "transferred_on", "txn_on"} {

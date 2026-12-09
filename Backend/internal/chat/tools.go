@@ -145,6 +145,9 @@ type toolbox struct {
 	loc     *time.Location // the user's timezone
 
 	categories []habtrack.Category // refreshed when categories change
+
+	refs   map[string][]namedRecord // reference names by collection, valid until the next write
+	writes int                      // changes made so far for this chat message
 }
 
 // loadCategories reads the current categories (used for name lookups and the prompt).
@@ -161,20 +164,46 @@ func (t *toolbox) loadCategories(ctx context.Context) error {
 // returns {"error": "..."} so the model can fix its input or ask the user.
 // A non-nil Action means something was changed.
 func (t *toolbox) call(ctx context.Context, name string, args map[string]any) (map[string]any, *Action) {
+	write := isWrite(name)
+	if write {
+		if t.writes >= maxWrites {
+			return map[string]any{"error": fmt.Sprintf("Too many changes for one message (limit %d). Stop, and tell the user what was done so far.", maxWrites)}, nil
+		}
+		t.writes++
+	}
 	result, action, err := t.run(ctx, name, args)
+	if write {
+		t.refs = nil // names may have changed
+	}
 	if err != nil {
 		var verr *habtrack.ValidationError
 		switch {
+		case errors.Is(err, fintrack.ErrConflict):
+			return map[string]any{"error": "Another change happened at the same moment, so nothing was saved. Ask the user before trying again."}, nil
 		case errors.As(err, &verr), errors.Is(err, habtrack.ErrDuplicateName),
 			errors.Is(err, habtrack.ErrNotFound), errors.Is(err, habtrack.ErrUnknownCategory),
-			errors.Is(err, fintrack.ErrDuplicateName), errors.Is(err, fintrack.ErrConflict), errors.Is(err, fintrack.ErrNotFound), errors.Is(err, fintrack.ErrUnknownReference), errors.As(err, new(userError)), errors.As(err, new(*fintrack.ValidationError)):
+			errors.Is(err, fintrack.ErrDuplicateName), errors.Is(err, fintrack.ErrNotFound), errors.Is(err, fintrack.ErrUnknownReference), errors.As(err, new(userError)), errors.As(err, new(*fintrack.ValidationError)):
 			return map[string]any{"error": err.Error()}, nil
 		default:
 			log.Printf("chat: tool %s failed: %v", name, err)
-			return map[string]any{"error": "The operation could not be confirmed. Check the record before attempting another write.", "unconfirmed": true}, nil
+			return map[string]any{"error": "The operation could not be confirmed. Check the record before attempting another write.", "unconfirmed": true, "tool": name}, nil
 		}
 	}
 	return result, action
+}
+
+// maxWrites caps the changes one chat message may make, so a confused or
+// manipulated model cannot loop through the ledger.
+const maxWrites = 6
+
+// isWrite reports whether a tool changes stored data. reconcile_account is not
+// one: from chat it only prepares a preview that the user must confirm.
+func isWrite(name string) bool {
+	switch name {
+	case "create_task", "update_task", "create_category", "update_record", "set_budget":
+		return true
+	}
+	return strings.HasPrefix(name, "add_")
 }
 
 // userError is a problem the model can fix by changing its input.
@@ -252,9 +281,14 @@ func (t *toolbox) categoryID(name string) (int64, error) {
 		name, strings.Join(names, ", ")))
 }
 
-// parseWhen reads a date and time. RFC 3339 is expected; a few looser forms
+// parseWhen reads a deadline. A bare date means 18:00 that day, as the system
+// prompt promises.
+func (t *toolbox) parseWhen(s string) (time.Time, error) { return t.parseWhenAt(s, 18, 0) }
+
+// parseWhenAt reads a date and time. RFC 3339 is expected; a few looser forms
 // are accepted as the user's local time, since models sometimes drop the offset.
-func (t *toolbox) parseWhen(s string) (time.Time, error) {
+// A bare date means hour:minute on that day (filters use start or end of day).
+func (t *toolbox) parseWhenAt(s string, hour, minute int) (time.Time, error) {
 	s = strings.TrimSpace(s)
 	if v, err := time.Parse(time.RFC3339, s); err == nil {
 		return v, nil
@@ -265,7 +299,7 @@ func (t *toolbox) parseWhen(s string) (time.Time, error) {
 		}
 	}
 	if v, err := time.ParseInLocation("2006-01-02", s, t.loc); err == nil {
-		return v.Add(23*time.Hour + 59*time.Minute), nil // a bare date means the end of that day
+		return time.Date(v.Year(), v.Month(), v.Day(), hour, minute, 0, 0, t.loc), nil
 	}
 	return time.Time{}, userError(fmt.Sprintf("could not read %q as a date and time; use RFC 3339, e.g. 2026-12-06T18:00:00+05:30", s))
 }
@@ -452,14 +486,14 @@ func (t *toolbox) listTasks(ctx context.Context, args map[string]any) (map[strin
 		f.CategoryID = &id
 	}
 	if a.DueAfter != "" {
-		d, err := t.parseWhen(a.DueAfter)
+		d, err := t.parseWhenAt(a.DueAfter, 0, 0)
 		if err != nil {
 			return nil, err
 		}
 		f.DueAfter = &d
 	}
 	if a.DueBefore != "" {
-		d, err := t.parseWhen(a.DueBefore)
+		d, err := t.parseWhenAt(a.DueBefore, 23, 59)
 		if err != nil {
 			return nil, err
 		}

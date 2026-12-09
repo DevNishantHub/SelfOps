@@ -166,7 +166,7 @@ function TaskEditor({ api, id, data, initial, returnPath, backText, heading, ope
                       {label(type)}
                     </option>
                   ))}
-                </select>
+                </select>ssssss
               </Field>
               {form.type !== "long_term" && (
                 <label className="repeat-option">

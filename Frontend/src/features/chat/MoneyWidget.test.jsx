@@ -125,3 +125,52 @@ it("submits the original record with an inline edit", async () => {
   });
   expect(onSaved.mock.calls[0][0].record.name).toBe("Lunch out");
 });
+
+const preview = {
+  collection: "accounts",
+  account: { id: 4, name: "HDFC", balance_minor: 100000 },
+  entered_minor: 150050,
+  checked_on: "2026-12-08",
+};
+it("only reconciles after the user presses Confirm", async () => {
+  const api = vi.fn(async () => ({
+    account: { id: 4, name: "HDFC", balance_minor: 150050 },
+    drift_minor: 50050,
+  }));
+  const onSaved = vi.fn();
+  render(
+    <MoneyWidget
+      requestKey="draft-r"
+      api={api}
+      onSaved={onSaved}
+      widget={{ kind: "reconcile_preview", money: preview }}
+    />,
+  );
+  expect(api).not.toHaveBeenCalled();
+  expect(screen.getByText(/Nothing has been changed yet/)).toBeTruthy();
+  await userEvent.setup().click(screen.getByRole("button", { name: "Confirm" }));
+  expect(api).toHaveBeenCalledWith(
+    "/fintrack/accounts/4/reconcile",
+    "POST",
+    { balance_minor: 150050, checked_on: "2026-12-08" },
+    undefined,
+    { "Idempotency-Key": "draft-r" },
+  );
+  expect(onSaved.mock.calls[0][0].drift_minor).toBe(50050);
+});
+it("dismissing a reconciliation changes nothing", async () => {
+  const api = vi.fn();
+  render(<MoneyWidget api={api} widget={{ kind: "reconcile_preview", money: preview }} />);
+  await userEvent.setup().click(screen.getByRole("button", { name: "Dismiss" }));
+  expect(api).not.toHaveBeenCalled();
+  expect(screen.getByText(/dismissed/)).toBeTruthy();
+});
+it("keeps the reconcile card open with the error when saving fails", async () => {
+  const api = vi.fn(async () => {
+    throw Error("Server error");
+  });
+  render(<MoneyWidget api={api} widget={{ kind: "reconcile_preview", money: preview }} />);
+  await userEvent.setup().click(screen.getByRole("button", { name: "Confirm" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("Server error");
+  expect(screen.getByRole("button", { name: "Confirm" }).disabled).toBe(false);
+});

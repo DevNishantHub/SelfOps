@@ -193,9 +193,9 @@ func TestToolErrorsGoBackToTheModel(t *testing.T) {
 	if len(store.tasks) != 1 || len(res.Actions) != 1 {
 		t.Fatalf("tasks=%d actions=%d, want 1 and 1", len(store.tasks), len(res.Actions))
 	}
-	// A bare date means the end of that day.
-	if got := store.tasks[0].Deadline; got.Hour() != 23 || got.Minute() != 59 {
-		t.Fatalf("deadline = %v, want 23:59", got)
+	// A bare date means 18:00 that day, as the system prompt says.
+	if got := store.tasks[0].Deadline; got.Hour() != 18 || got.Minute() != 0 {
+		t.Fatalf("deadline = %v, want 18:00", got)
 	}
 }
 
@@ -373,7 +373,7 @@ func TestParseWhen(t *testing.T) {
 	tests := map[string]time.Time{
 		"2026-12-06T18:00:00+05:30": time.Date(2026, 12, 6, 12, 30, 0, 0, time.UTC),
 		"2026-12-06T18:00":          time.Date(2026, 12, 6, 12, 30, 0, 0, time.UTC),
-		"2026-12-06":                time.Date(2026, 12, 6, 18, 29, 0, 0, time.UTC),
+		"2026-12-06":                time.Date(2026, 12, 6, 12, 30, 0, 0, time.UTC), // bare date = 18:00 local
 	}
 	for in, want := range tests {
 		got, err := tb.parseWhen(in)

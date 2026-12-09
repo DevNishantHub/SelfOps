@@ -135,11 +135,11 @@ describe("ChatPage", () => {
     reply = () => json({ reply: "Hi!", actions: [] });
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Hi!")).toBeTruthy();
-    const keys = fetch.mock.calls
+    // No idempotency key: a stored failure would block this very retry.
+    const sentHeaders = fetch.mock.calls
       .filter(([u]) => u === "/chat/messages")
       .map(([, init]) => init.headers["Idempotency-Key"]);
-    expect(keys[0]).toBeTruthy();
-    expect(keys[0]).toBe(keys[1]);
+    expect(sentHeaders).toEqual([undefined, undefined]);
     // The retry did not duplicate the user's message in the history.
     const sent = JSON.parse(fetch.mock.calls.filter(([u]) => u === "/chat/messages")[1][1].body);
     expect(sent.messages).toEqual([{ role: "user", text: "hello" }]);

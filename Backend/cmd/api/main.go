@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -42,6 +43,14 @@ func main() {
 func env(key, fallback string) string {
 	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
 		return v
+	}
+	return fallback
+}
+
+// envInt reads a positive integer environment variable, or returns fallback.
+func envInt(key string, fallback int) int {
+	if n, err := strconv.Atoi(env(key, "")); err == nil && n > 0 {
+		return n
 	}
 	return fallback
 }
