@@ -196,3 +196,42 @@ it("reads a positive entered amount on a liability as owed", () => {
   expect(screen.getByText(/Books show · credit/)).toBeTruthy();
   expect(screen.getByText(/You entered · owed/)).toBeTruthy();
 });
+it("sends a fresh key after a 409, and offers no Save on an expired card", async () => {
+  const conflict = Object.assign(Error("Already submitted. Check your records."), { status: 409 });
+  const api = vi
+    .fn()
+    .mockRejectedValueOnce(conflict)
+    .mockResolvedValueOnce({
+      account: { id: 4, name: "HDFC", balance_minor: 150050 },
+      drift_minor: 0,
+    });
+  render(
+    <MoneyWidget
+      requestKey="draft-r"
+      api={api}
+      onSaved={vi.fn()}
+      widget={{ kind: "reconcile_preview", money: preview }}
+    />,
+  );
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Confirm" }));
+  await screen.findByRole("alert");
+  await user.click(screen.getByRole("button", { name: "Confirm" }));
+  expect(api.mock.calls.map((c) => c[4]["Idempotency-Key"])).toEqual(["draft-r", "draft-r-r1"]);
+});
+it("replaces an expired draft or reconcile card with a notice", () => {
+  const { unmount } = render(
+    <MoneyWidget expired api={vi.fn()} widget={{ kind: "reconcile_preview", money: preview }} />,
+  );
+  expect(screen.getByText(/too old to save safely/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+  unmount();
+  render(
+    <MoneyWidget
+      expired
+      api={vi.fn()}
+      widget={{ kind: "draft_entry", money: { collection: "expenses", record: {} } }}
+    />,
+  );
+  expect(screen.getByText(/too old to save safely/)).toBeTruthy();
+});

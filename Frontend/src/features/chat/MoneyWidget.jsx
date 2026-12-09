@@ -126,7 +126,7 @@ function Summary({ m }) {
     </section>
   );
 }
-function ReconcilePreview({ requestKey, m, api, onSaved }) {
+function ReconcilePreview({ requestKey, m, api, onSaved, onConflict }) {
   const [state, setState] = useState({ busy: false, error: "" });
   const [dismissed, setDismissed] = useState(false);
   const a = m.account;
@@ -165,6 +165,7 @@ function ReconcilePreview({ requestKey, m, api, onSaved }) {
         drift_minor: r.drift_minor,
       });
     } catch (e) {
+      if (e.status === 409) onConflict?.();
       setState({ busy: false, error: e.message });
     }
   }
@@ -191,7 +192,7 @@ function ReconcilePreview({ requestKey, m, api, onSaved }) {
     </section>
   );
 }
-function Editor({ requestKey, api, collection, record, onSaved, onCancel }) {
+function Editor({ requestKey, onConflict, api, collection, record, onSaved, onCancel }) {
   const keys = fieldsByCollection[collection].split(" ");
   const query = useQuery(
     async (signal) => {
@@ -290,12 +291,20 @@ function Editor({ requestKey, api, collection, record, onSaved, onCancel }) {
   });
   async function submit(body) {
     const path = "/fintrack/" + collection;
-    const saved = await api(
-      record.id ? path + "/" + record.id : path,
-      record.id ? "PATCH" : collection === "budgets" ? "PUT" : "POST",
-      record.id ? { original: query.data.item, changes: body } : body,
-      ...(!record.id && requestKey ? [undefined, { "Idempotency-Key": requestKey }] : []),
-    );
+    let saved;
+    try {
+      saved = await api(
+        record.id ? path + "/" + record.id : path,
+        record.id ? "PATCH" : collection === "budgets" ? "PUT" : "POST",
+        record.id ? { original: query.data.item, changes: body } : body,
+        ...(!record.id && requestKey ? [undefined, { "Idempotency-Key": requestKey }] : []),
+      );
+    } catch (e) {
+      // 409 = the server cannot tell whether the first try saved. The error tells
+      // the user to check; the next Save then uses a fresh key.
+      if (e.status === 409) onConflict?.();
+      throw e;
+    }
     const ids = [
       ...new Set(
         [query.data.item, saved]
@@ -324,18 +333,30 @@ function Editor({ requestKey, api, collection, record, onSaved, onCancel }) {
     />
   );
 }
-export default function MoneyWidget({ requestKey, widget, api, onSaved }) {
+export default function MoneyWidget({ requestKey, widget, api, onSaved, expired = false }) {
   const m = widget.money;
+  const [attempt, setAttempt] = useState(0);
+  const key = requestKey ? requestKey + (attempt ? "-r" + attempt : "") : undefined;
+  const conflict = () => setAttempt((n) => n + 1);
   const [editing, setEditing] = useState(null);
   const [draftOpen, setDraftOpen] = useState(true);
   if (widget.kind === "finance_summary") return <Summary m={m} />;
   if (widget.kind === "money_saved") return <MoneyConfirmation money={m} />;
+  if (expired && (widget.kind === "draft_entry" || widget.kind === "reconcile_preview"))
+    return (
+      <section className={card}>
+        <p>This card is too old to save safely. Ask again to get a fresh one.</p>
+      </section>
+    );
   if (widget.kind === "reconcile_preview")
-    return <ReconcilePreview requestKey={requestKey} m={m} api={api} onSaved={onSaved} />;
+    return (
+      <ReconcilePreview requestKey={key} onConflict={conflict} m={m} api={api} onSaved={onSaved} />
+    );
   if (!fieldsByCollection[m.collection]) return null;
   const editor = (r) => (
     <Editor
-      requestKey={requestKey}
+      requestKey={key}
+      onConflict={conflict}
       key={r.id}
       api={api}
       collection={m.collection}

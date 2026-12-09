@@ -16,8 +16,16 @@ export function makeMessage(role, text, actions = [], widgets = []) {
     text,
     actions,
     widgets,
+    createdAt: Date.now(),
   };
 }
+
+// The server forgets a request key after 7 days. A card that could still send
+// its key then would be able to repeat a save whose reply was lost, so cards
+// stop offering Save well before that.
+const CARD_LIFETIME_MS = 5 * 24 * 60 * 60 * 1000;
+export const isCardStale = (message, now = Date.now()) =>
+  now - (message.createdAt ?? 0) > CARD_LIFETIME_MS;
 
 // Only these fields of a saved record go back to the model as context. Free
 // text such as notes is left out, so it cannot be replayed as instructions.
@@ -72,6 +80,7 @@ export function loadMessages(storage) {
         role: m.role,
         savedRecords: Array.isArray(m.savedRecords) ? m.savedRecords : [],
         text: m.text,
+        createdAt: Number(m.createdAt) || 0, // unknown age counts as old
         actions: Array.isArray(m.actions) ? m.actions : [],
         widgets: m.widgets ?? (m.widget ? [m.widget] : []),
       }));

@@ -36,9 +36,11 @@ export function useApi(token, logout) {
         throw new DOMException("Signed out", SIGNED_OUT);
       }
       if (!res.ok) {
-        throw Error(
+        const failure = Error(
           (await res.json().catch(() => ({}))).error || "Request failed (" + res.status + ").",
         );
+        failure.status = res.status;
+        throw failure;
       }
       return res;
     },

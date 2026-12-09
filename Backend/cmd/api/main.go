@@ -144,9 +144,12 @@ func run() error {
 		}
 		chatMux := http.NewServeMux()
 		chatHandler.Register(chatMux)
-		chatLimiter := httpx.NewLimiter(12, time.Minute) // keeps the free Gemini quota from being burned
+		// Messages per minute; Client.RPM separately caps the model calls they make.
+		// OnceRetryable: a chat message that fails with a server error saved nothing
+		// (partial work is reported inside a 200 reply), so the same key may retry.
+		chatLimiter := httpx.NewLimiter(12, time.Minute)
 		chatLimiter.TrustProxy = limiter.TrustProxy
-		mux.Handle("/chat/", login.Protect(chatLimiter.Middleware(httpx.Once(db, chatMux))))
+		mux.Handle("/chat/", login.Protect(chatLimiter.Middleware(httpx.OnceRetryable(db, chatMux))))
 	}
 
 	if dir := env("STATIC_DIR", ""); dir != "" {

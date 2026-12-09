@@ -6,7 +6,14 @@ import { cn } from "../../shared/ui/cn.js";
 import { useQuery } from "../../shared/useQuery.js";
 import { SIGNED_OUT, useApi } from "../habtrack/api.js";
 import { label } from "../habtrack/constants.js";
-import { loadMessages, makeMessage, saveMessages, timezone, toHistory } from "./chat.js";
+import {
+  loadMessages,
+  makeMessage,
+  saveMessages,
+  timezone,
+  toHistory,
+  isCardStale,
+} from "./chat.js";
 import ChatMarkdown from "./ChatMarkdown.jsx";
 import ChatWidget from "./ChatWidget.jsx";
 
@@ -37,6 +44,7 @@ export default function ChatPage({ token, signOut }) {
   const endRef = useRef(null);
   const inputRef = useRef(null);
   const request = useRef(null);
+  const attempts = useRef({}); // retries per message after an "outcome unknown" (409) answer
   const sending = useRef(false); // true while a message is in flight (state would be stale on a fast double submit)
 
   useEffect(() => saveMessages(sessionStorage, messages), [messages]);
@@ -66,14 +74,17 @@ export default function ChatPage({ token, signOut }) {
       setBusy(true);
       const controller = new AbortController();
       request.current = controller;
+      const sent = next.at(-1);
       try {
-        // No idempotency key: a failed chat message reports no change, so it can
-        // be sent again safely, and a stored failure would only block the retry.
+        // One key per message: the first send and every "Try again" share it, so
+        // a save whose reply got lost is replayed by the server, not repeated.
+        const retries = attempts.current[sent.id] ?? 0;
         const res = await api(
           "/chat/messages",
           "POST",
           { messages: toHistory(next), timezone: timezone() },
           controller.signal,
+          { "Idempotency-Key": "chat-" + sent.id + (retries ? "-r" + retries : "") },
         );
         const reply = makeMessage(
           "assistant",
@@ -84,6 +95,9 @@ export default function ChatPage({ token, signOut }) {
         setMessages((current) => [...current, reply]);
       } catch (e) {
         if (e.name === "AbortError" || e.name === SIGNED_OUT) return;
+        // 409: the server cannot tell whether the first try saved anything. The
+        // message tells the user to check; the next try then uses a new key.
+        if (e.status === 409) attempts.current[sent.id] = (attempts.current[sent.id] ?? 0) + 1;
         setError(e.message);
       } finally {
         sending.current = false;
@@ -179,6 +193,7 @@ export default function ChatPage({ token, signOut }) {
             className="ghost-button !border-neutral-500 !bg-neutral-200 !text-neutral-900 disabled:!text-neutral-600 disabled:!opacity-100"
             disabled={busy || !messages.length}
             onClick={() => {
+              attempts.current = {};
               setMessages([]);
               setError("");
             }}
@@ -313,6 +328,7 @@ function MessageRow({ api, onMoneySave, message, onComplete, onSaveDraft }) {
           widget.money ? (
             <MoneyWidget
               requestKey={"draft-" + message.id + "-" + i}
+              expired={isCardStale(message)}
               key={i}
               widget={widget}
               api={api}

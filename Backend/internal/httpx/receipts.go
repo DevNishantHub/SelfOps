@@ -110,20 +110,29 @@ var receiptKey = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,100}$`)
 //   - The first request with a key runs. If it succeeds (status below 400) its
 //     response is stored and replayed for later requests with the same key and
 //     body.
-//   - If it fails (any 4xx or 5xx, or a panic) the key is released, so the
-//     client can fix the problem and retry. A failure response means the
-//     handler finished and reported that nothing was saved.
-//   - If the process dies mid-request the outcome is unknown, so the key stays
-//     claimed and later requests answer 409 until the key expires. That is
-//     deliberate: money must never be written twice by a blind retry.
+//   - A client error (4xx) means the handler refused the request before
+//     writing, so the key is released and the client can fix it and retry.
+//   - A server error (5xx), a panic, or a crash leaves the outcome unknown (a
+//     commit can succeed and the response still fail). The key then stays
+//     claimed and later requests answer 409 until it expires, so a blind retry
+//     can never write twice. The client must tell the user to check their
+//     records and then send the request again under a new key.
 //
 // Only the status and JSON body are replayed. Write handlers set no other
 // headers (X-Total-Count belongs to GET lists, which Once never touches).
 func Once(db *sql.DB, next http.Handler) http.Handler {
-	return onceWith(&sqlReceipts{db: db}, next)
+	return onceWith(&sqlReceipts{db: db}, next, false)
 }
 
-func onceWith(store receiptStore, next http.Handler) http.Handler {
+// OnceRetryable is Once for handlers whose server errors are known to have
+// saved nothing (the chat endpoint reports partial work inside a 200 reply). A
+// 5xx releases the key so the same request can be retried. A panic still keeps
+// the claim.
+func OnceRetryable(db *sql.DB, next http.Handler) http.Handler {
+	return onceWith(&sqlReceipts{db: db}, next, true)
+}
+
+func onceWith(store receiptStore, next http.Handler, releaseServerErrors bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := r.Header.Get("Idempotency-Key")
 		if key == "" || r.Method == http.MethodGet {
@@ -173,18 +182,8 @@ func onceWith(store receiptStore, next http.Handler) http.Handler {
 			return
 		}
 
-		// From here on this call owns the claim. Unless an outcome is recorded
-		// (or the claim is deliberately kept), a panic must release it.
-		settled := false
-		defer func() {
-			if settled {
-				return
-			}
-			rel, cancel := context.WithTimeout(context.WithoutCancel(ctx), receiptFinishIn)
-			defer cancel()
-			_ = store.release(rel, key)
-		}()
-
+		// From here on this call owns the claim. A panic leaves the outcome
+		// unknown, so the claim is kept (later requests answer 409).
 		r.Body = io.NopCloser(bytes.NewReader(data))
 		buffer := &receiptBuffer{header: make(http.Header), underlying: w}
 		next.ServeHTTP(buffer, r)
@@ -192,12 +191,14 @@ func onceWith(store receiptStore, next http.Handler) http.Handler {
 
 		finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), receiptFinishIn)
 		defer cancel()
-		if buffer.status >= 400 {
-			err = store.release(finish, key)
-		} else {
+		switch {
+		case buffer.status < 400:
 			err = store.finish(finish, key, buffer.status, buffer.body.Bytes())
+		case buffer.status < 500 || releaseServerErrors:
+			err = store.release(finish, key)
+		default:
+			// Unknown outcome: keep the claim (no stored response).
 		}
-		settled = true
 		if err != nil {
 			// The write may have happened but could not be recorded. The claim
 			// stays (finish failed) or was never needed (release failed), so a

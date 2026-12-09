@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { loadMessages, makeMessage, saveMessages, toHistory } from "./chat.js";
+import { isCardStale, loadMessages, makeMessage, saveMessages, toHistory } from "./chat.js";
 
 /** A minimal Storage stand-in. */
 const memory = (initial = {}) => {
@@ -106,5 +106,13 @@ describe("chat helpers", () => {
     const kept = loadMessages(small);
     expect(kept.length).toBeGreaterThan(0);
     expect(kept.at(-1).text).toBe("message 29");
+  });
+
+  it("marks cards older than five days as stale, and unknown age as stale", () => {
+    const now = Date.now();
+    expect(isCardStale({ createdAt: now - 4 * 864e5 }, now)).toBe(false);
+    expect(isCardStale({ createdAt: now - 6 * 864e5 }, now)).toBe(true);
+    expect(isCardStale({}, now)).toBe(true);
+    expect(isCardStale(makeMessage("assistant", "x"))).toBe(false);
   });
 });

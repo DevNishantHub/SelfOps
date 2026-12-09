@@ -135,14 +135,31 @@ describe("ChatPage", () => {
     reply = () => json({ reply: "Hi!", actions: [] });
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Hi!")).toBeTruthy();
-    // No idempotency key: a stored failure would block this very retry.
-    const sentHeaders = fetch.mock.calls
+    // The first send and the retry share one key, so a lost reply is replayed, not repeated.
+    const keys = fetch.mock.calls
       .filter(([u]) => u === "/chat/messages")
       .map(([, init]) => init.headers["Idempotency-Key"]);
-    expect(sentHeaders).toEqual([undefined, undefined]);
+    expect(keys[0]).toMatch(/^chat-/);
+    expect(keys[1]).toBe(keys[0]);
     // The retry did not duplicate the user's message in the history.
     const sent = JSON.parse(fetch.mock.calls.filter(([u]) => u === "/chat/messages")[1][1].body);
     expect(sent.messages).toEqual([{ role: "user", text: "hello" }]);
+  });
+
+  it("uses a fresh key only after the server says the outcome is unknown (409)", async () => {
+    reply = () => json({ error: "This request was already submitted. Check your records." }, 409);
+    render(<ChatPage token="tok" signOut={() => {}} />);
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Message the assistant"), "lunch 200{Enter}");
+    expect(await screen.findByText(/already submitted/)).toBeTruthy();
+
+    reply = () => json({ reply: "Saved.", actions: [] });
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Saved.")).toBeTruthy();
+    const keys = fetch.mock.calls
+      .filter(([u]) => u === "/chat/messages")
+      .map(([, init]) => init.headers["Idempotency-Key"]);
+    expect(keys[1]).toBe(keys[0] + "-r1");
   });
 
   it("shows setup steps and disables the box when no Gemini key is configured", async () => {
