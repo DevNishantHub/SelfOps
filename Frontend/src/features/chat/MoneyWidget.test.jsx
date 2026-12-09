@@ -174,3 +174,25 @@ it("keeps the reconcile card open with the error when saving fails", async () =>
   expect((await screen.findByRole("alert")).textContent).toBe("Server error");
   expect(screen.getByRole("button", { name: "Confirm" }).disabled).toBe(false);
 });
+
+const card = {
+  collection: "accounts",
+  account: { id: 7, name: "Visa", liability: true, balance_minor: -500000 },
+  entered_minor: -250000,
+  checked_on: "2026-12-08",
+};
+it("shows whether a card or loan is owed or in credit, for books and entered amount", () => {
+  render(<MoneyWidget api={vi.fn()} widget={{ kind: "reconcile_preview", money: card }} />);
+  expect(screen.getByText(/Books show · owed/)).toBeTruthy();
+  expect(screen.getByText(/You entered · credit/)).toBeTruthy();
+});
+it("reads a positive entered amount on a liability as owed", () => {
+  const owed = {
+    ...card,
+    account: { ...card.account, balance_minor: 100000 },
+    entered_minor: 250000,
+  };
+  render(<MoneyWidget api={vi.fn()} widget={{ kind: "reconcile_preview", money: owed }} />);
+  expect(screen.getByText(/Books show · credit/)).toBeTruthy();
+  expect(screen.getByText(/You entered · owed/)).toBeTruthy();
+});

@@ -55,6 +55,7 @@ func TestFinanceToolsWithPostgres(t *testing.T) {
 		if err := json.Unmarshal([]byte(payload), &args); err != nil {
 			t.Fatal(err)
 		}
+		box.writes = 0 // each call stands in for a separate chat message
 		result, _ := box.call(ctx, tool, args)
 		if result["error"] != nil {
 			t.Fatalf("%s: %v", tool, result)
@@ -94,9 +95,19 @@ func TestFinanceToolsWithPostgres(t *testing.T) {
 			t.Errorf("empty %s", c.name)
 		}
 	}
+	// From chat, reconciling only previews: nothing is saved until the user confirms.
 	r := call("reconcile_account", `{"account":"HDFC","balance":400}`)
-	if r["record"].(fintrack.Account).BalanceMinor != 40000 {
-		t.Fatalf("reconcile: %v", r)
+	if r["status"] != "not_saved" || r["entered_minor"] != int64(40000) {
+		t.Fatalf("reconcile preview: %v", r)
+	}
+	before := r["account"].(fintrack.Account).BalanceMinor
+	if before == 40000 {
+		t.Fatal("preview changed the balance")
+	}
+	// The Confirm button calls the real endpoint, which is what changes the books.
+	rec, err := box.finance.Reconcile(ctx, r["account"].(fintrack.Account).ID, fintrack.ReconcileInput{BalanceMinor: 40000, CheckedOn: "2026-12-08"})
+	if err != nil || rec.Account.BalanceMinor != 40000 {
+		t.Fatalf("confirmed reconcile: %+v %v", rec, err)
 	}
 	call("add_expense_category", `{"name":"Travel"}`)
 	call("set_budget", `{"category":"Travel","amount":10}`)
@@ -109,8 +120,18 @@ func TestFinanceToolsWithPostgres(t *testing.T) {
 	if result, _ := box.call(ctx, "list_records", map[string]any{"collection": "accounts", "from": "2026-01-01"}); result["error"] == nil {
 		t.Fatal("unsupported filter accepted")
 	}
+	// Asking for a summary is read-only: it must not apply recurring rules.
 	call("finance_summary", "{}")
 	call("finance_summary", "{}")
+	if rows := call("list_records", `{"collection":"expenses"}`); rows["total"] != 1 {
+		t.Fatalf("finance_summary changed the ledger: %v", rows)
+	}
+	// The dashboard applies due rules (once only, however often it runs).
+	for range 2 {
+		if _, err := box.finance.RunRecurring(ctx, "2026-12-08"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if rows := call("list_records", `{"collection":"expenses"}`); rows["total"] != 2 {
 		t.Fatalf("recurrence catch-up: %v", rows)
 	}

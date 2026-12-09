@@ -130,7 +130,18 @@ function ReconcilePreview({ requestKey, m, api, onSaved }) {
   const [state, setState] = useState({ busy: false, error: "" });
   const [dismissed, setDismissed] = useState(false);
   const a = m.account;
-  const shown = (v) => formatMoney(a.liability ? Math.abs(v) : v);
+  // Direction matters for cards and loans: owing 5,000 and being 5,000 in credit
+  // are opposite balances. Books: positive = credit. Typed amount: positive = owed.
+  const direction = (v, positiveWord, negativeWord) =>
+    v === 0
+      ? formatMoney(0)
+      : (v > 0 ? positiveWord : negativeWord) + " " + formatMoney(Math.abs(v));
+  const booksText = a.liability
+    ? direction(a.balance_minor, "credit", "owed")
+    : formatMoney(a.balance_minor);
+  const enteredText = a.liability
+    ? direction(m.entered_minor, "owed", "credit")
+    : formatMoney(m.entered_minor);
   if (dismissed)
     return (
       <section className={card}>
@@ -160,12 +171,9 @@ function ReconcilePreview({ requestKey, m, api, onSaved }) {
   return (
     <section className={card} aria-label="Reconcile account">
       <h3>Reconcile · {a.name}</h3>
+      <div>Books show · {booksText}</div>
       <div>
-        Books show · {shown(a.balance_minor)}
-        {a.liability ? " owed" : ""}
-      </div>
-      <div>
-        You entered · {shown(m.entered_minor)} on {m.checked_on}
+        You entered · {enteredText} on {m.checked_on}
       </div>
       <p>
         Confirming moves this account&apos;s opening balance so the books match. Nothing has been

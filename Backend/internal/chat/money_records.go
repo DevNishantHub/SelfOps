@@ -65,7 +65,7 @@ func recordDeclarations() []functionDecl {
 	add("draft_entry", "Prepare an editable entry without saving.", all, []string{"collection"})
 	add("update_record", "Change only supplied fields of an existing record.", all+" id clear_fields", []string{"collection", "id"})
 	add("list_records", "Find records. Set lookup_only when locating a record for another tool.", "collection category account holding kind type from to limit offset lookup_only", []string{"collection"})
-	add("reconcile_account", "Prepare a reconciliation with the real account balance. Nothing is saved: the user reviews a card and presses Confirm.", "account balance checked_on", []string{"account", "balance"})
+	add("reconcile_account", "Prepare a reconciliation with the real account balance. For a credit card or loan give the amount owed (negative if overpaid, in credit). Nothing is saved: the user reviews a card and presses Confirm.", "account balance checked_on", []string{"account", "balance"})
 	return out
 }
 
