@@ -133,7 +133,8 @@ func run() error {
 		chatHandler := &chat.Handler{Model: env("GEMINI_MODEL", defaultGeminiModel)}
 		if key := env("GEMINI_API_KEY", ""); key != "" {
 			chatHandler.Agent = &chat.Agent{
-				Client: &chat.Client{APIKey: key, Model: chatHandler.Model},
+				// RPM guards the free Gemini quota: one chat message can use several calls.
+				Client: &chat.Client{APIKey: key, Model: chatHandler.Model, RPM: envInt("GEMINI_RPM", 10)},
 				Store:  store,
 				// FinTrack reads and validated ledger writes.
 				Finance: financeStore,
