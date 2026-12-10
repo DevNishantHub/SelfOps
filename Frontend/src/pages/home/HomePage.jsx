@@ -1,73 +1,55 @@
-import { useLayoutEffect, useRef } from "react";
 import "./homepage.css";
 
 export default function HomePage() {
-  const artwork = useRef(null);
-  const welcome = useRef(null);
-  useLayoutEffect(() => {
-    const panel = welcome.current;
-    const graphic = artwork.current;
-
-    function positionWelcome() {
-      const { left, top, width, height } = graphic.getBoundingClientRect();
-      panel.style.setProperty("--art-left", `${left}px`);
-      panel.style.setProperty("--art-top", `${top}px`);
-      panel.style.setProperty("--art-width", `${width}px`);
-      panel.style.setProperty("--art-height", `${height}px`);
-    }
-
-    positionWelcome();
-    window.addEventListener("resize", positionWelcome);
-    return () => window.removeEventListener("resize", positionWelcome);
-  }, []);
-
   return (
-    <div className="public-home min-h-screen bg-white text-black antialiased">
-      <div ref={welcome} className="welcome-screen" aria-hidden="true">
-        <span>Welcome to SelfOps</span>
-      </div>
-      <header className="border-b border-black/15">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-8 gap-y-4 px-6 py-5 sm:px-10">
-          <a href="/" className="wordmark">
-            <img src="/selfops-logo.svg" width="145" alt="SelfOps home" />
+    <div className="poster-home">
+      <header className="poster-nav">
+        <a href="/">
+          <img width="132" src="/selfops-logo.svg" alt="SelfOps home" />
+        </a>
+        <nav aria-label="Features">
+          <a href="/dashboard/fintrack">FinTrack</a>
+          <a href="/dashboard">HabTrack</a>
+          <a className="poster-login" href="/login">
+            Sign in <span aria-hidden="true">↗</span>
           </a>
-          <nav aria-label="Features" className="flex gap-6 text-sm font-semibold sm:gap-8">
-            <a href="/dashboard/fintrack">FinTrack</a>
-            <a href="/dashboard">HabTrack</a>
-          </nav>
-        </div>
+        </nav>
       </header>
-
-      <main className="mx-auto max-w-6xl px-6 pb-14 sm:px-10 sm:pb-20">
-        <section aria-labelledby="home-title" className="hero">
-          <div className="hero-copy">
+      <main className="poster-layout">
+        <section className="poster-cover" aria-labelledby="home-title">
+          <div className="poster-copy">
             <h1 id="home-title">
-              Track your money.
+              Track your
               <br />
-              Plan your time<span className="text-candy">.</span>
+              <em>money.</em>
+              <br />
+              Plan your
+              <br />
+              <em>time.</em>
             </h1>
-            <p>Keep up with your finances and plan what needs to get done, all in SelfOps.</p>
-            <div className="dashboard-invitation">
-              <a href="/dashboard" className="dashboard-button">
-                Go to dashboard
-              </a>
-            </div>
+            <a className="poster-cta" href="/dashboard">
+              Go to dashboard <span aria-hidden="true">→</span>
+            </a>
           </div>
-          <div ref={artwork} className="hero-art" aria-hidden="true">
-            <div className="chart-preview">
-              <i></i>
-              <i></i>
-              <i></i>
-              <i></i>
-              <i></i>
-            </div>
-            <div className="task-preview">
-              <span>✓</span>
-              <span>✓</span>
-              <span></span>
-            </div>
+          <div className="poster-print" aria-hidden="true">
+            <div className="print-record" />
+            <div className="print-check" />
+            <div className="print-steps" />
+            <div className="print-clock" />
           </div>
         </section>
+        <nav aria-label="Explore your workspace" className="poster-index">
+          <a href="/dashboard/fintrack">
+            <strong>FinTrack</strong>
+            <span>Accounts, spending &amp; savings</span>
+            <b aria-hidden="true">↗</b>
+          </a>
+          <a href="/dashboard">
+            <strong>HabTrack</strong>
+            <span>Tasks, habits &amp; calendar</span>
+            <b aria-hidden="true">↗</b>
+          </a>
+        </nav>
       </main>
     </div>
   );
