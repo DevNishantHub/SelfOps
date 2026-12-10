@@ -1,8 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="520" height="144" viewBox="0 0 520 144" role="img" aria-labelledby="title">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 242 56" role="img" aria-labelledby="title">
   <title id="title">SelfOps</title>
-  <rect x="8" y="8" width="128" height="128" rx="30" fill="#000"/>
-  <path d="M94 44H60a14 14 0 0 0 0 28h24a14 14 0 0 1 0 28H50" fill="none" stroke="#fff" stroke-width="12" stroke-linecap="round"/>
-  <circle cx="100" cy="44" r="9" fill="#dc1639"/>
-  <circle cx="44" cy="100" r="9" fill="#dc1639"/>
-  <text x="160" y="98" fill="#000" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="77" letter-spacing="-4">Self<tspan fill="#dc1639">Ops</tspan></text>
+  <rect x="1" y="1" width="54" height="54" fill="#ff6842" stroke="#20201c" stroke-width="2"/>
+  <path fill="#20201c" d="M46 8H22a12 12 0 0 0 0 24h12a3 3 0 0 1 0 6H12l-4 10h26a13 13 0 0 0 0-26H22a2 2 0 0 1 0-4h20z"/>
+  <text x="65" y="44" fill="#20201c" font-family="Arial, Helvetica, sans-serif" font-size="48" font-weight="800" letter-spacing="-3">Self<tspan font-family="Georgia, serif" font-weight="bold" font-style="italic">Ops</tspan></text>
 </svg>
