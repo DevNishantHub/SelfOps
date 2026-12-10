@@ -1143,6 +1143,7 @@ dialog.delete-card {
 
 /* Use the dashboard card outline throughout the finance workspace. */
 .workspace .task-dashboard .raised-card,
+.workspace .deadline-calendar .calendar-panel,
 .workspace .tasks-page :is(.page-heading, .panel, .category-tools, .viewer-prompt),
 .workspace .fintrack-panel,
 .workspace .fintrack-page :is(.raised-card, .fintrack-dashboard-card, [role="search"], dialog.modal) {

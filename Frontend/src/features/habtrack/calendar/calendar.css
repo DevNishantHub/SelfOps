@@ -39,7 +39,7 @@
 .calendar-panel header button,
 .calendar-add {
   padding: 0.4rem 0.75rem;
-  border: 1px solid #555;
+  border: 1px solid white;
   border-radius: 0.5rem;
 }
 .calendar-grid {
@@ -60,7 +60,7 @@
   gap: 0.25rem;
   padding: 0.4rem 0;
   min-height: 3.4rem;
-  border: 1px solid #444;
+  border: 1px solid white;
   border-radius: 0.4rem;
   background: #222;
 }
