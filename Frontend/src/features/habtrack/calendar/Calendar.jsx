@@ -39,8 +39,10 @@ export default function Calendar({ token, signOut }) {
 
   return (
     <main className="deadline-calendar">
-      <h1>Calendar</h1>
-      <p>Choose a day to see its task deadlines.</p>
+      <header className="calendar-panel calendar-intro">
+        <h1>Calendar</h1>
+        <p>Choose a day to see its task deadlines.</p>
+      </header>
       <div className="calendar-layout">
         <section className="calendar-panel" aria-label="Month view">
           <header>
