@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
+import "./login.css";
+
 const GSI_SRC = "https://accounts.google.com/gsi/client";
 
 /** Loads Google's sign-in script once, however many times the page mounts. */
@@ -116,16 +118,37 @@ export default function Login({ onLogin, message }) {
         : message || (phase === "loading" ? "Loading Google sign-in…" : "");
 
   return (
-    <main className="signin">
-      <article>
-        <h1>
-          Welcome back<span>.</span>
-        </h1>
-        <p>Sign in with your workspace Google account.</p>
-        <div ref={button} />
-        <p role="status">{status}</p>
-        {loadFailed && <button onClick={() => location.reload()}>Retry</button>}
-      </article>
-    </main>
+    <div className="poster-home">
+      <header className="poster-nav">
+        <a href="/">
+          <img width="132" src="/selfops-logo.svg" alt="SelfOps home" />
+        </a>
+        <a className="poster-login" href="/">
+          <span aria-hidden="true">← </span>Home
+        </a>
+      </header>
+      <main className="poster-layout login-layout">
+        <section className="poster-cover login-cover" aria-labelledby="login-title">
+          <div className="poster-copy login-copy">
+            <h1 id="login-title">
+              Welcome <br />
+              <em>back.</em>
+            </h1>
+            <p>Sign in with your workspace Google account.</p>
+            <div className="login-provider" ref={button} />
+            <p role="status">{status}</p>
+            {loadFailed && (
+              <button className="poster-cta" onClick={() => location.reload()}>
+                Retry <span aria-hidden="true">→</span>
+              </button>
+            )}
+          </div>
+          <div className="poster-print login-print" aria-hidden="true">
+            <div className="print-record" />
+            <div className="print-check" />
+          </div>
+        </section>
+      </main>
+    </div>
   );
 }

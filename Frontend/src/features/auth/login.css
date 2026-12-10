@@ -1,0 +1,40 @@
+.poster-cover.login-cover {
+  min-height: 65svh;
+  border-bottom: 2px solid var(--ink);
+}
+.login-copy {
+  min-width: 0;
+}
+.login-copy h1 {
+  font-size: clamp(3.5rem, 7.8vw, 8.1rem);
+}
+.login-copy > p {
+  max-width: 22rem;
+  margin-top: 1.75rem;
+  font-size: 1.125rem;
+}
+.login-provider:not(:empty) {
+  margin-top: 1.5rem;
+}
+.login-copy [role="status"] {
+  margin-top: 1rem;
+  font-size: 0.95rem;
+}
+.login-copy [role="status"]:empty {
+  margin: 0;
+}
+.login-copy .poster-cta {
+  margin-top: 1rem;
+  cursor: pointer;
+}
+.poster-print.login-print {
+  aspect-ratio: 1.65;
+}
+@media (max-width: 46rem) {
+  .poster-cover.login-cover {
+    min-height: auto;
+  }
+  .poster-print.login-print {
+    aspect-ratio: 2.5;
+  }
+}

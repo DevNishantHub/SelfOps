@@ -121,16 +121,7 @@ export default function App() {
   if (route.name === "home") {
     page = <HomePage />;
   } else if (route.name === "login") {
-    page = (
-      <div className="workspace">
-        <header>
-          <a href="/">
-            <img src="/selfops-logo.svg" width="145" alt="SelfOps home" />
-          </a>
-        </header>
-        <Login onLogin={signIn} message={message} />
-      </div>
-    );
+    page = <Login onLogin={signIn} message={message} />;
   } else if (route.private) {
     page = (
       <div className="workspace app">
