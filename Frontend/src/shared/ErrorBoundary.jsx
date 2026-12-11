@@ -21,13 +21,13 @@ export default class ErrorBoundary extends Component {
   render() {
     if (!this.state.failed) return this.props.children;
     return (
-      <main className="signin">
+      <main className="poster-recovery">
         <article role="alert">
           <h1>
             Something went wrong<span>.</span>
           </h1>
           <p>The page hit an unexpected error. Your data is safe on the server.</p>
-          <button className="primary" onClick={() => location.assign("/dashboard")}>
+          <button className="poster-cta" onClick={() => location.assign("/dashboard")}>
             Reload SelfOps
           </button>
         </article>
