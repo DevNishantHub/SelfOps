@@ -63,7 +63,12 @@ export default function AppShell({ path, signOut, children }) {
             <Icon name="plus" className="size-4" />
             New task
           </MovingBorder>
-          <button type="button" className="ghost-button" onClick={() => signOut()}>
+          <button
+            type="button"
+            className="ghost-button"
+            aria-label="Sign out"
+            onClick={() => signOut()}
+          >
             <Icon name="logout" className="size-4" />
             <span className="hidden sm:inline">Sign out</span>
           </button>
