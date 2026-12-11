@@ -5,9 +5,8 @@
 }
 
 .poster-home {
-  --ink: #20201c;
   min-height: 100svh;
-  background: #f7f4e9;
+  background: var(--paper);
   color: var(--ink);
   font-family: Arial, Helvetica, sans-serif;
   padding: 0 clamp(1rem, 4.5vw, 5rem) 2rem;
@@ -84,17 +83,17 @@
   overflow: hidden;
 }
 .print-record {
-  background: #ff6842;
+  background: var(--coral);
 }
 .print-record::before {
   content: "";
   position: absolute;
   inset: 8% -17% -35% 8%;
   border-radius: 50%;
-  background: repeating-radial-gradient(circle, var(--ink) 0 5%, #ff6842 5.5% 8%);
+  background: repeating-radial-gradient(circle, var(--ink) 0 5%, var(--coral) 5.5% 8%);
 }
 .print-check {
-  background: #bca5ee;
+  background: var(--lilac);
 }
 .print-check::before {
   content: "";
@@ -104,13 +103,13 @@
   clip-path: polygon(5% 55%, 22% 39%, 41% 58%, 80% 14%, 97% 30%, 42% 91%);
 }
 .print-steps {
-  background: #e9f157;
+  background: var(--citron);
 }
 .print-steps::before {
   content: "";
   position: absolute;
   inset: 12% 0 0;
-  background: #3447b0;
+  background: var(--indigo);
   clip-path: polygon(
     0 80%,
     20% 80%,
@@ -127,7 +126,7 @@
   );
 }
 .print-clock {
-  background: #3447b0;
+  background: var(--indigo);
   display: grid;
   place-items: center;
 }
@@ -197,5 +196,166 @@
     border-left: 0;
     border-top: 1px solid;
     padding-left: 0;
+  }
+}
+
+/* Overprinted type, offset sheets and a cut-paper seal form the cover. */
+.poster-home {
+  background-image: radial-gradient(#20201c24 0.8px, transparent 1px);
+  background-size: 9px 9px;
+}
+.poster-nav {
+  background: var(--paper);
+  border-bottom-width: 3px;
+}
+.poster-copy h1 {
+  position: relative;
+  z-index: 1;
+}
+.poster-copy h1 em {
+  display: inline-block;
+  position: relative;
+  isolation: isolate;
+}
+.poster-copy h1 em::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 47% -0.07em -0.03em -0.02em;
+  background: var(--citron);
+  transform: rotate(-3deg);
+}
+.poster-copy h1 em:last-child::before {
+  background: var(--lilac);
+  transform: rotate(2deg);
+}
+.poster-home .poster-cta {
+  border: 2px solid var(--ink);
+  box-shadow:
+    4px 4px var(--coral),
+    6px 6px var(--ink);
+}
+.poster-cover {
+  gap: clamp(2rem, 5vw, 6rem);
+}
+.poster-cover .poster-print {
+  overflow: visible;
+  position: relative;
+  grid-auto-rows: minmax(0, 1fr);
+  border: 3px solid var(--ink);
+  transform: rotate(2deg);
+  box-shadow:
+    0.45rem 0.45rem var(--lilac),
+    0.62rem 0.62rem var(--ink);
+}
+.poster-print::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 29%;
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%) rotate(-8deg);
+  background:
+    radial-gradient(
+      circle,
+      var(--coral) 0 12%,
+      var(--ink) 13% 16%,
+      var(--citron) 17% 29%,
+      var(--ink) 30% 33%,
+      transparent 34%
+    ),
+    var(--citron);
+  clip-path: polygon(
+    50% 0,
+    57% 17%,
+    69% 4%,
+    70% 23%,
+    85% 15%,
+    81% 33%,
+    98% 29%,
+    88% 44%,
+    100% 50%,
+    84% 57%,
+    96% 69%,
+    78% 70%,
+    85% 85%,
+    67% 81%,
+    71% 98%,
+    56% 88%,
+    50% 100%,
+    43% 84%,
+    31% 96%,
+    30% 78%,
+    15% 85%,
+    19% 67%,
+    2% 71%,
+    12% 56%,
+    0 50%,
+    16% 43%,
+    4% 31%,
+    22% 30%,
+    15% 15%,
+    33% 19%,
+    29% 2%,
+    44% 12%
+  );
+  pointer-events: none;
+}
+.poster-print.login-print::after {
+  top: 75%;
+  width: 23%;
+}
+.poster-index {
+  border: 2px solid var(--ink);
+  box-shadow: 4px 4px var(--ink);
+}
+.poster-index a {
+  padding-inline: 1rem;
+  background: var(--coral);
+}
+.poster-index a + a {
+  background: var(--lilac);
+}
+.poster-index strong {
+  font-family: Georgia, serif;
+  font-style: italic;
+}
+.poster-index b {
+  font-size: 1.5rem;
+}
+@media (max-width: 46rem) {
+  .poster-cover .poster-print {
+    margin: 0.5rem 0.65rem;
+  }
+  .poster-index a + a {
+    padding-left: 1rem;
+  }
+}
+@media (max-width: 24rem) {
+  .poster-copy h1 {
+    font-size: clamp(3.4rem, 18vw, 4.5rem);
+  }
+  .poster-index a {
+    flex-wrap: wrap;
+    gap: 0.55rem;
+  }
+  .poster-index b {
+    padding: 0;
+  }
+}
+@media (max-width: 24rem) {
+  .poster-nav {
+    gap: 0.5rem;
+  }
+  .poster-nav nav {
+    gap: 0.45rem;
+    font-size: 0.82rem;
+  }
+  .poster-nav .poster-login {
+    white-space: nowrap;
+  }
+  .poster-copy h1 {
+    font-size: clamp(2.95rem, 15vw, 3.6rem);
   }
 }
