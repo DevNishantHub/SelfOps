@@ -180,7 +180,7 @@ export default function ChatPage({ token, signOut }) {
 
   return (
     <div className="flex h-[calc(100dvh-8.5rem)] min-h-[26rem] flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-white bg-neutral-900 p-4 text-white sm:p-6">
+      <div className="chat-heading flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-white bg-neutral-900 p-4 text-white sm:p-6">
         <div>
           <h1>Chat Agent</h1>
           <p className="mt-1 text-sm text-neutral-300">

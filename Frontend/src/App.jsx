@@ -27,6 +27,7 @@ import NotFound from "./pages/NotFound.jsx";
 import ErrorBoundary from "./shared/ErrorBoundary.jsx";
 import { matchRoute, navigate, useDocumentTitle, useLocation } from "./shared/router.jsx";
 import "./shared/workspace.css";
+import "./shared/poster.css";
 
 const TITLES = {
   home: "",

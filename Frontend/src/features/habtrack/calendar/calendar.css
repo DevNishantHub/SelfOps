@@ -4,7 +4,7 @@
 }
 .deadline-calendar p {
   margin: 0.75rem 0 1.25rem;
-  color: #ccc;
+  color: var(--muted);
 }
 .calendar-intro {
   margin-bottom: 1rem;
@@ -19,7 +19,7 @@
 }
 .calendar-panel {
   padding: clamp(0.75rem, 2vw, 1.5rem);
-  background: #171717;
+  background: var(--sheet);
   border: 1px solid #444;
   border-radius: 1rem;
   min-width: 0;
@@ -39,7 +39,7 @@
 .calendar-panel header button,
 .calendar-add {
   padding: 0.4rem 0.75rem;
-  border: 1px solid white;
+  border: 1px solid var(--ink);
   border-radius: 0.5rem;
 }
 .calendar-grid {
@@ -51,7 +51,7 @@
 }
 .calendar-grid > small {
   padding-block: 0.5rem;
-  color: #ccc;
+  color: var(--muted);
 }
 .calendar-grid button {
   display: grid;
@@ -60,17 +60,17 @@
   gap: 0.25rem;
   padding: 0.4rem 0;
   min-height: 3.4rem;
-  border: 1px solid white;
+  border: 1px solid var(--ink);
   border-radius: 0.4rem;
-  background: #222;
+  background: var(--paper);
 }
 .calendar-grid button[aria-current="date"] {
-  border-color: #dc1639;
+  border-color: var(--indigo);
 }
 .calendar-grid button[aria-pressed="true"],
 .calendar-add {
-  background: #c11235;
-  color: white;
+  background: var(--coral);
+  color: var(--ink);
 }
 .calendar-grid button small {
   line-height: 1;

@@ -50,7 +50,7 @@ export default function DonutChart({
             cy="50"
             r={radius}
             fill="none"
-            stroke="rgb(255 255 255 / 0.06)"
+            stroke="#dcd8c9"
             strokeWidth={thickness}
           />
           {slices.map((slice, i) => {

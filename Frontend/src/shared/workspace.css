@@ -1,12 +1,3 @@
-/*
- * SelfOps workspace theme: dark, glassy surfaces with candy-red glow.
- *
- * Everything for the signed-in app and the sign-in page lives in the
- * "components" layer, so Tailwind utility classes used in JSX always win.
- * Generic element styles use :where() (zero specificity) so specific
- * classes like .tick or .nav-item can override them without a fight.
- * The homepage rules at the bottom are unlayered and unchanged.
- */
 @layer theme, base, components, utilities;
 
 /* Spinning angle for the moving-border button (must be top level). */
@@ -23,11 +14,11 @@
 
 @layer components {
   .workspace {
-    --candy: #dc1639;
-    --line: rgb(255 255 255 / 0.1);
-    --muted: #a3a3a3;
-    color: white;
-    color-scheme: dark;
+    --candy: #a83117;
+    --line: #a29e90;
+    --muted: #554f44;
+    color: var(--ink);
+    color-scheme: light;
   }
 
   /* ---------- Signed-out page (logo + sign-in card) ---------- */
@@ -54,7 +45,7 @@
     justify-items: center;
     text-align: center;
     padding: clamp(1.5rem, 4vw, 3rem);
-    border: 1px solid rgb(255 255 255 / 0.12);
+    border: 1px solid rgb(32 32 28 / 0.12);
     border-radius: 1.25rem;
     background: rgb(10 10 10 / 0.8);
     backdrop-filter: blur(14px);
@@ -96,7 +87,7 @@
     margin-block: 0.75rem;
   }
   .workspace [role="alert"] {
-    color: #ff6b86;
+    color: #a21f19;
   }
   .workspace [role="status"] {
     color: var(--muted);
@@ -119,7 +110,7 @@
     text-decoration: none;
   }
   .workspace a.back:hover {
-    color: white;
+    color: var(--ink);
   }
 
   /* ---------- Buttons ---------- */
@@ -129,10 +120,10 @@
     justify-content: center;
     gap: 0.5rem;
     padding: 0.55rem 1rem;
-    border: 1px solid rgb(255 255 255 / 0.18);
+    border: 1px solid rgb(32 32 28 / 0.18);
     border-radius: 0.75rem;
-    background: rgb(255 255 255 / 0.04);
-    color: white;
+    background: var(--sheet);
+    color: var(--ink);
     font-size: 0.95rem;
     font-weight: 600;
     text-decoration: none;
@@ -144,8 +135,8 @@
       box-shadow 150ms;
   }
   .workspace :where(button, a.button):hover:not(:disabled) {
-    border-color: rgb(255 255 255 / 0.32);
-    background: rgb(255 255 255 / 0.1);
+    border-color: rgb(32 32 28 / 0.32);
+    background: rgb(32 32 28 / 0.1);
   }
   .workspace :where(button, a.button):active:not(:disabled) {
     translate: 0 1px;
@@ -167,9 +158,9 @@
   }
   .ghost-button {
     padding: 0.45rem 0.8rem;
-    border-color: rgb(255 255 255 / 0.12);
+    border-color: rgb(32 32 28 / 0.12);
     background: transparent;
-    color: #d4d4d4;
+    color: var(--muted);
     font-size: 0.875rem;
   }
   .icon-button {
@@ -185,7 +176,7 @@
     padding: 1px;
     border-radius: 0.85rem;
     background: var(--candy);
-    color: white;
+    color: var(--ink);
     text-decoration: none;
     cursor: pointer;
   }
@@ -195,7 +186,7 @@
     gap: 0.5rem;
     padding: 0.5rem 1rem;
     border-radius: calc(0.85rem - 1px);
-    background: #0a0a0a;
+    background: var(--sheet);
     transition: background-color 200ms;
   }
   .moving-border:hover > span {
@@ -210,7 +201,7 @@
     gap: 0.9rem;
     padding: 0.7rem 1.05rem;
     border-radius: 0.75rem;
-    color: #fafafa;
+    color: var(--ink);
     font-size: 0.95rem;
     font-weight: 500;
     text-decoration: none;
@@ -224,12 +215,12 @@
     padding-inline: 0;
   }
   a.nav-item:hover {
-    background: rgb(255 255 255 / 0.06);
-    color: white;
+    background: rgb(32 32 28 / 0.06);
+    color: var(--ink);
   }
   .nav-item[aria-current="page"] {
-    background: rgb(255 255 255 / 0.08);
-    color: white;
+    background: rgb(32 32 28 / 0.08);
+    color: var(--ink);
   }
   .nav-item[aria-current="page"]::before {
     content: "";
@@ -248,10 +239,10 @@
   /* ---------- Fields ---------- */
   .workspace :where(input:not([type="radio"], [type="checkbox"]), select, textarea) {
     padding: 0.65rem 0.9rem;
-    border: 1px solid rgb(255 255 255 / 0.15);
+    border: 1px solid rgb(32 32 28 / 0.15);
     border-radius: 0.75rem;
-    background: rgb(255 255 255 / 0.04);
-    color: white;
+    background: var(--sheet);
+    color: var(--ink);
     font: inherit;
     transition:
       border-color 150ms,
@@ -269,13 +260,13 @@
     accent-color: var(--candy);
   }
   .workspace select option {
-    background: #0a0a0a;
+    background: var(--sheet);
   }
   .app label {
     display: grid;
     gap: 0.35rem;
     margin-block: 0.9rem;
-    color: #d4d4d4;
+    color: var(--muted);
     font-size: 0.9rem;
     font-weight: 600;
     text-transform: capitalize;
@@ -305,7 +296,7 @@
     padding: clamp(1rem, 2.5vw, 1.75rem);
     border: 1px solid var(--line);
     border-radius: 1rem;
-    background: #171717;
+    background: var(--sheet);
 
     overflow-wrap: anywhere;
   }
@@ -334,7 +325,7 @@
     flex: none;
     width: 1rem;
     height: 1rem;
-    border: 1px solid rgb(255 255 255 / 0.4);
+    border: 1px solid rgb(32 32 28 / 0.4);
     border-radius: 50%;
   }
   .category-name {
@@ -371,11 +362,11 @@
     text-transform: capitalize;
   }
   .viewer-row small {
-    color: #bdbdbd;
+    color: var(--muted);
   }
   .viewer-row:is(:hover, :focus-visible, [aria-current]) {
     border-left-color: var(--candy);
-    background: rgb(255 255 255 / 0.04);
+    background: var(--sheet);
   }
   .viewer-row[aria-current] {
     background: #dc163914;
@@ -384,11 +375,11 @@
     padding: 2rem;
     border: 1px dashed #969693;
     border-radius: 1rem;
-    background: #171717;
-    color: #fafafa;
+    background: var(--sheet);
+    color: var(--ink);
   }
   .viewer-prompt p {
-    color: #d4d4d4;
+    color: var(--muted);
   }
   .task-detail > a {
     color: var(--muted);
@@ -399,7 +390,7 @@
     margin-top: 1rem;
   }
   .task-detail p {
-    color: #d4d4d4;
+    color: var(--muted);
     white-space: pre-wrap;
   }
   .task-detail dl {
@@ -412,8 +403,8 @@
     font-weight: 600;
   }
   .category-tools {
-    background: #171717;
-    color: white;
+    background: var(--sheet);
+    color: var(--ink);
     margin-top: 1rem;
     padding: 0.25rem 1rem;
     border: 1px solid var(--line);
@@ -454,7 +445,7 @@
   }
   .collapsible-head:hover:not(:disabled) {
     border: 0;
-    background: rgb(255 255 255 / 0.03);
+    background: rgb(32 32 28 / 0.03);
   }
   .task-row {
     display: flex;
@@ -465,7 +456,7 @@
     transition: background-color 150ms;
   }
   .task-row:hover {
-    background: rgb(255 255 255 / 0.04);
+    background: var(--sheet);
   }
   .tick {
     display: grid;
@@ -474,7 +465,7 @@
     width: 1.5rem;
     height: 1.5rem;
     padding: 0;
-    border: 1.5px solid rgb(255 255 255 / 0.35);
+    border: 1.5px solid rgb(32 32 28 / 0.35);
     border-radius: 50%;
     background: transparent;
     color: transparent;
@@ -486,7 +477,7 @@
   .tick[aria-pressed="true"] {
     border-color: var(--candy);
     background: var(--candy);
-    color: white;
+    color: var(--ink);
   }
   .status-pill {
     display: inline-flex;
@@ -533,7 +524,7 @@
     border: 1px solid var(--line);
     border-left: 3px solid var(--stripe);
     border-radius: 1rem;
-    background: rgb(255 255 255 / 0.03);
+    background: rgb(32 32 28 / 0.03);
   }
   .task[data-status="started"] {
     --stripe: white;
@@ -551,7 +542,7 @@
     display: block;
     width: 1.5rem;
     height: 1.5rem;
-    border: 1.5px solid rgb(255 255 255 / 0.35);
+    border: 1.5px solid rgb(32 32 28 / 0.35);
     border-radius: 50%;
   }
   .task[data-status="done"] .check {
@@ -568,7 +559,7 @@
   }
   .task-body p {
     margin-block: 0.4rem;
-    color: #d4d4d4;
+    color: var(--muted);
   }
   .task .due {
     font-weight: 600;
@@ -591,7 +582,7 @@
     display: inline-flex;
     align-items: center;
     gap: 0.4rem;
-    background: rgb(255 255 255 / 0.08);
+    background: rgb(32 32 28 / 0.08);
   }
 
   /* ---------- Forms ---------- */
@@ -621,7 +612,7 @@
   .field legend {
     margin: 0;
     padding: 0;
-    color: white;
+    color: var(--ink);
     font-size: 1rem;
     font-weight: 600;
     letter-spacing: -0.01em;
@@ -635,7 +626,7 @@
   }
   .hint {
     margin: 0.15rem 0 0.6rem;
-    color: #8a8a8a;
+    color: var(--muted);
     font-size: 0.875rem;
   }
   .count {
@@ -644,12 +635,12 @@
     font-variant-numeric: tabular-nums;
   }
   .count.near {
-    color: #ff6b86;
+    color: #a21f19;
     font-weight: 700;
   }
   .field-error {
     margin: 0.5rem 0 0;
-    color: #ff6b86;
+    color: #a21f19;
     font-weight: 600;
   }
   .field-error::before {
@@ -661,7 +652,7 @@
     margin-right: 0.45rem;
     border-radius: 50%;
     background: var(--candy);
-    color: white;
+    color: var(--ink);
     font-size: 0.75rem;
   }
   .form :is(input:not([type="radio"]), textarea) {
@@ -716,9 +707,9 @@
     gap: 0.5rem;
     height: 100%;
     padding: 0.5rem 0.95rem;
-    border: 1px solid rgb(255 255 255 / 0.15);
+    border: 1px solid rgb(32 32 28 / 0.15);
     border-radius: 99px;
-    background: rgb(255 255 255 / 0.03);
+    background: rgb(32 32 28 / 0.03);
     transition:
       background-color 150ms,
       border-color 150ms,
@@ -737,26 +728,26 @@
     letter-spacing: -0.02em;
   }
   .types .choice small {
-    color: #8a8a8a;
+    color: var(--muted);
     font-weight: 400;
     text-transform: none;
   }
   .choice:hover > span {
-    border-color: rgb(255 255 255 / 0.35);
+    border-color: rgb(32 32 28 / 0.35);
   }
   .choice:has(input:checked) > span {
-    border-color: white;
+    border-color: var(--ink);
     background: white;
     color: black;
   }
   .types .choice:has(input:checked) > span {
     border-color: var(--candy);
     background: #dc163920;
-    color: white;
+    color: var(--ink);
     box-shadow: 0 0 0 1px var(--candy);
   }
   .types .choice:has(input:checked) small {
-    color: #e5e5e5;
+    color: var(--ink);
   }
   .choice:has(input:focus-visible) > span {
     outline: 2px solid var(--candy);
@@ -805,7 +796,7 @@
     padding: 1rem clamp(1rem, 2.5vw, 1.75rem);
     border-top: 1px solid var(--line);
     border-radius: 0 0 1rem 1rem;
-    background: rgb(10 10 10 / 0.9);
+    background: var(--paper);
     backdrop-filter: blur(10px);
   }
   .form-actions .primary {
@@ -877,127 +868,12 @@
   }
 }
 
-/* ---- Homepage rules (unchanged) ---- */
-/* Shared proportions for public and signed-in pages. */
-.public-home > main,
-.public-home > header > div {
-  max-width: 68rem;
-  padding-inline: clamp(1rem, 4vw, 2.5rem);
-}
-.public-home .hero h1 {
-  font-size: clamp(2.4rem, 5vw, 4.4rem);
-  letter-spacing: -0.055em;
-  line-height: 1.04;
-}
-.public-home .hero {
-  gap: 2rem;
-}
-.public-home .hero-art {
-  background: #f7f7f7;
-  border: 1px solid #ddd;
-  min-height: 18rem;
-}
-.public-home .dashboard-invitation {
-  padding-top: 1.5rem;
-  justify-items: start;
-}
-.public-home .dashboard-button {
-  width: auto;
-  min-height: 3rem;
-  padding: 0.9rem 1.5rem;
-  font-size: 1.12rem;
-  border-radius: 0.75rem;
-}
-@media (min-width: 56rem) {
-  .public-home .hero {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-/* Flat surfaces and outlined tiles. */
-#root:has(.workspace),
-.public-home {
-  min-height: 100svh;
-  background: black;
-  color: white;
-}
-.public-home > header {
-  border-color: white;
-}
-:is(.public-home, .workspace:has(.signin)) header img {
-  background: white;
-  border-radius: 0.5rem;
-}
-.public-home .hero {
-  min-height: 70svh;
-}
-.public-home .hero-art {
-  background: #dc1639;
-  border: 1px solid white;
-  border-radius: 1rem;
-}
-.public-home .dashboard-button {
-  background: white;
-  color: black;
-  border: 1px solid white;
-}
-.public-home .dashboard-button:hover {
-  background: #dc1639;
-  color: white;
-}
-:is(
-  .raised-card:not(.fintrack-dashboard-card),
-  .panel,
-  .category-tools,
-  .calendar-panel,
-  .workspace .signin article,
-  .public-home .chart-preview,
-  .public-home .task-preview,
-  dialog.delete-card,
-  dialog.modal
-) {
-  border: 1px solid #dc1639;
-  box-shadow:
-    0 3px 0 #83162a,
-    0 8px 16px -6px rgb(0 0 0 / 35%);
-}
-
-.fintrack-dashboard-card {
-  border: 2px solid white;
-  box-shadow: none;
-}
-
-.workspace-grid {
-  background-color: #f3c9bf;
-  isolation: isolate;
-}
-
-#gradient-canvas {
-  --gradient-color-1: #fc0e01;
-  --gradient-color-2: #fe8a71;
-  --gradient-color-3: #595959;
-  --gradient-color-4: #f3c9bf;
-  position: fixed;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  z-index: -1;
-  pointer-events: none;
-}
-
-@layer components {
-  .workspace-grid
-    :where(.bg-black, .bg-neutral-950, .bg-neutral-900, .panel, .calendar-panel, .moving-border) {
-    color: white;
-    color-scheme: dark;
-  }
-}
-
 .form-page:has(.task-composer) {
   max-width: 42rem;
   margin-inline: auto;
 }
 .task-composer .panel {
-  background: #151515;
+  background: var(--sheet);
 }
 .task-settings {
   border-top: 1px solid #383838;
@@ -1067,8 +943,8 @@ dialog.delete-card {
   margin: auto;
   width: min(25rem, calc(100% - 2rem));
   padding: clamp(1.25rem, 4vw, 2rem);
-  background: #151515;
-  color: white;
+  background: var(--sheet);
+  color: var(--ink);
   border: 1px solid #444;
   border-radius: 1rem;
 }
@@ -1081,7 +957,7 @@ dialog.delete-card {
 }
 .delete-card p {
   margin: 0.65rem 0 1.5rem;
-  color: #ccc;
+  color: var(--muted);
   overflow-wrap: anywhere;
 }
 .delete-actions {
@@ -1095,7 +971,7 @@ dialog.delete-card {
   border-radius: 0.6rem;
 }
 .delete-actions .primary {
-  color: white;
+  color: var(--ink);
   background: #cc1039;
   border-color: #cc1039;
 }
@@ -1113,7 +989,7 @@ dialog.delete-card {
   justify-content: space-between;
   gap: 1rem;
   padding: 0.35rem 0;
-  border-bottom: 1px solid rgb(255 255 255 / 0.1);
+  border-bottom: 1px solid rgb(32 32 28 / 0.1);
   font-size: 0.875rem;
 }
 .occurrences li[data-status="done"] span:last-child {
@@ -1121,37 +997,4 @@ dialog.delete-card {
 }
 .task-detail section[aria-label="Earlier occurrences"] {
   margin-top: 1.25rem;
-}
-
-.workspace .fintrack-page .ghost-button {
-  background: #262626;
-  color: #fafafa;
-  border: 1px solid #737373;
-}
-.workspace .fintrack-page .ghost-button:hover:not(:disabled) {
-  background: #393939;
-  border-color: #aaa;
-}
-.workspace .fintrack-page [role="search"] label { color: #ddd; }
-.workspace .fintrack-page [role="search"] :is(input, select) {
-  background-color: #202020;
-  border-color: #737373;
-  color: white;
-  color-scheme: dark;
-  max-width: 100%;
-}
-
-/* Use the dashboard card outline throughout the finance workspace. */
-.workspace .task-dashboard .raised-card,
-.workspace .deadline-calendar .calendar-panel,
-.workspace .tasks-page :is(.page-heading, .panel, .category-tools, .viewer-prompt),
-.workspace .fintrack-panel,
-.workspace .fintrack-page :is(.raised-card, .fintrack-dashboard-card, [role="search"], dialog.modal) {
-  border: 2px solid white;
-  box-shadow: none;
-}
-.workspace .fintrack-page :is(.border, .border-t, .border-b, button, input, select, textarea),
-.workspace .fintrack-page .ghost-button:hover:not(:disabled),
-.workspace .fintrack-page [role="search"] :is(input, select) {
-  border-color: white;
 }

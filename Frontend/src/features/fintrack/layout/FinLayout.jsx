@@ -40,7 +40,7 @@ export default function FinLayout({ title, current, actions, children }) {
             : "contents"
         }
       >
-        <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="finance-heading flex flex-wrap items-end justify-between gap-4">
           <header className="min-w-0">
             <p className="m-0 text-sm font-medium uppercase tracking-widest text-rose-300">
               FinTrack

@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { motion } from "motion/react";
 import Icon from "../../../shared/ui/Icon.jsx";
-import GradientBackground from "../../../shared/ui/GradientBackground.jsx";
 import MovingBorder from "../../../shared/ui/MovingBorder.jsx";
 import { Link } from "../../../shared/router.jsx";
 import { cn } from "../../../shared/ui/cn.js";
@@ -38,8 +37,7 @@ export default function AppShell({ path, signOut, children }) {
 
   return (
     <div className="app workspace-grid relative min-h-screen text-neutral-900">
-      <GradientBackground />
-      <div className="fixed inset-x-0 top-0 z-40 flex h-16 items-center gap-3 border-b border-white/10 bg-black px-4 backdrop-blur-xl sm:px-6">
+      <div className="workspace-bar fixed inset-x-0 top-0 z-40 flex h-16 items-center gap-3 border-b border-white/10 bg-black px-4 backdrop-blur-xl sm:px-6">
         <button
           type="button"
           className="icon-button md:hidden"
@@ -50,12 +48,7 @@ export default function AppShell({ path, signOut, children }) {
           <Icon name={drawer ? "close" : "menu"} />
         </button>
         <a href="/" className="shrink-0">
-          <img
-            src="/selfops-logo.svg"
-            width="118"
-            alt="SelfOps home"
-            className="rounded-md bg-white px-1.5 py-1"
-          />
+          <img src="/selfops-logo.svg" width="118" alt="SelfOps home" className="block" />
         </a>
         <span className="ml-3 hidden text-sm text-neutral-400 lg:inline">{today}</span>
         <div className="ml-auto flex items-center gap-2 sm:gap-3">
@@ -87,7 +80,7 @@ export default function AppShell({ path, signOut, children }) {
       <motion.aside
         aria-label="Main navigation"
         className={cn(
-          "fixed left-3 top-[calc(50dvh+2rem)] z-30 max-h-[calc(100dvh-5.5rem)] -translate-y-1/2 overflow-x-hidden overflow-y-auto rounded-2xl bg-neutral-950/65 text-white shadow-md transition-transform duration-300 md:visible md:translate-x-0",
+          "workspace-rail fixed left-3 top-[calc(50dvh+2rem)] z-30 max-h-[calc(100dvh-5.5rem)] -translate-y-1/2 overflow-x-hidden overflow-y-auto rounded-2xl bg-neutral-950/65 text-white shadow-md transition-transform duration-300 md:visible md:translate-x-0",
           drawer ? "visible translate-x-0" : "invisible -translate-x-[calc(100%+1rem)]",
         )}
         animate={{ width: wide ? 248 : 76 }}
