@@ -1,0 +1,35 @@
+.legal-page {
+  width: min(100% - 3rem, 44rem);
+  margin: 3rem auto;
+  line-height: 1.65;
+  overflow-wrap: break-word;
+}
+
+.legal-page h1 {
+  font-size: clamp(2rem, 6vw, 3.5rem);
+  line-height: 1.1;
+}
+
+.legal-page h2 {
+  margin-top: 1.75rem;
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+.legal-page p {
+  margin-top: 0.75rem;
+}
+
+.legal-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem 1.5rem;
+  padding: 1.25rem;
+}
+
+.legal-links a,
+.legal-page a {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}

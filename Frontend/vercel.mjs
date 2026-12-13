@@ -12,6 +12,8 @@ export const config = {
       destination: `${backend}/${prefix}/:path*`,
     })),
     { source: "/login", destination: "/index.html" },
+    { source: "/privacy", destination: "/index.html" },
+    { source: "/terms", destination: "/index.html" },
     { source: "/dashboard/:path*", destination: "/index.html" },
   ],
 };

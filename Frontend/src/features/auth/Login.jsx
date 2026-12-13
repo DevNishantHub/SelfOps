@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { LegalLinks } from "../../pages/LegalPage.jsx";
 
 import "./login.css";
 
@@ -149,6 +150,7 @@ export default function Login({ onLogin, message }) {
           </div>
         </section>
       </main>
+      <LegalLinks />
     </div>
   );
 }

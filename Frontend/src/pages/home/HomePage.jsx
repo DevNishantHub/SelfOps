@@ -1,3 +1,4 @@
+import { LegalLinks } from "../LegalPage.jsx";
 import "./homepage.css";
 
 export default function HomePage() {
@@ -51,6 +52,7 @@ export default function HomePage() {
           </a>
         </nav>
       </main>
+      <LegalLinks />
     </div>
   );
 }

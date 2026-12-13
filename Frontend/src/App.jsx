@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import LegalPage from "./pages/LegalPage.jsx";
 import Login from "./features/auth/Login.jsx";
 import { useSession } from "./features/auth/useSession.js";
 import { AccountProvider } from "./features/account/AccountContext.jsx";
@@ -34,6 +35,8 @@ import "./shared/workspace.css";
 import "./shared/poster.css";
 
 const TITLES = {
+  privacy: "Privacy Policy",
+  terms: "Terms of Service",
   home: "",
   login: "Sign in",
   dashboard: "Dashboard",
@@ -136,6 +139,8 @@ export default function App() {
     page = <HomePage />;
   } else if (route.name === "login") {
     page = <Login onLogin={signIn} message={message} />;
+  } else if (route.name === "privacy" || route.name === "terms") {
+    page = <LegalPage privacy={route.name === "privacy"} />;
   } else if (route.private) {
     page = (
       <div className="workspace app">

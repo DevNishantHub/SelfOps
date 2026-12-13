@@ -98,6 +98,8 @@ export function matchRoute(pathname) {
   const fixed = {
     "/": open("home"),
     "/login": open("login"),
+    "/privacy": open("privacy"),
+    "/terms": open("terms"),
     "/dashboard": app("dashboard"),
     "/dashboard/calendar": app("calendar"),
     "/dashboard/chat": app("chat"),
