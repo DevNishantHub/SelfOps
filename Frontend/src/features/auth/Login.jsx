@@ -29,7 +29,7 @@ function loadGoogle() {
 }
 
 const EXCHANGE_ERRORS = {
-  403: "Use the Google account configured for this workspace.",
+  403: "This Google account doesn’t have access. Use your invited account or ask the SelfOps admin to check your access.",
   429: "Too many attempts. Wait a minute and try again.",
 };
 
@@ -134,7 +134,7 @@ export default function Login({ onLogin, message }) {
               Welcome <br />
               <em>back.</em>
             </h1>
-            <p>Sign in with your workspace Google account.</p>
+            <p>Sign in with the Google account you were invited to use.</p>
             <div className="login-provider" ref={button} />
             <p role="status">{status}</p>
             {loadFailed && (
