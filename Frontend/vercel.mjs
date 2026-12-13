@@ -1,0 +1,17 @@
+import process from "node:process";
+
+const backend = (process.env.BACKEND_URL || "https://selfops-api-23ef.onrender.com").replace(
+  /\/+$/,
+  "",
+);
+
+export const config = {
+  rewrites: [
+    ...["auth", "habtrack", "fintrack", "chat", "health"].map((prefix) => ({
+      source: `/${prefix}/:path*`,
+      destination: `${backend}/${prefix}/:path*`,
+    })),
+    { source: "/login", destination: "/index.html" },
+    { source: "/dashboard/:path*", destination: "/index.html" },
+  ],
+};
