@@ -7,7 +7,7 @@ const backend = (process.env.BACKEND_URL || "https://selfops-api-23ef.onrender.c
 
 export const config = {
   rewrites: [
-    ...["auth", "habtrack", "fintrack", "chat", "health"].map((prefix) => ({
+    ...["auth", "account", "habtrack", "fintrack", "chat", "health"].map((prefix) => ({
       source: `/${prefix}/:path*`,
       destination: `${backend}/${prefix}/:path*`,
     })),

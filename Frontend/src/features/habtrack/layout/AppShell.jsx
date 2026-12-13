@@ -4,6 +4,8 @@ import Icon from "../../../shared/ui/Icon.jsx";
 import MovingBorder from "../../../shared/ui/MovingBorder.jsx";
 import { Link } from "../../../shared/router.jsx";
 import { cn } from "../../../shared/ui/cn.js";
+import { useAccount } from "../../account/AccountContext.jsx";
+import UserMenu from "../../account/UserMenu.jsx";
 
 // Sidebar entries. `soon` ones are placeholders for features still to come.
 const NAV = [
@@ -13,6 +15,8 @@ const NAV = [
   { label: "FinTrack", icon: "wallet", href: "/dashboard/fintrack" },
   { label: "Chat Agent", icon: "chat", href: "/dashboard/chat" },
 ];
+
+const ADMIN_NAV = { label: "Manage users", href: "/dashboard/admin", icon: "users" };
 
 const today = new Date().toLocaleDateString(undefined, {
   weekday: "long",
@@ -28,6 +32,9 @@ export default function AppShell({ path, signOut, children }) {
   const [hovered, setHovered] = useState(false); // desktop: pointer or focus inside the rail
   const [drawer, setDrawer] = useState(false); // phone: drawer open
   const wide = hovered || drawer;
+  const { user } = useAccount();
+  // Only the admin gets the user-management entry (the server checks too).
+  const nav = user?.role === "admin" ? [...NAV, ADMIN_NAV] : NAV;
 
   // Close the drawer whenever the page changes.
   useEffect(() => setDrawer(false), [path]);
@@ -56,15 +63,7 @@ export default function AppShell({ path, signOut, children }) {
             <Icon name="plus" className="size-4" />
             New task
           </MovingBorder>
-          <button
-            type="button"
-            className="ghost-button"
-            aria-label="Sign out"
-            onClick={() => signOut()}
-          >
-            <Icon name="logout" className="size-4" />
-            <span className="hidden sm:inline">Sign out</span>
-          </button>
+          <UserMenu path={path} signOut={signOut} />
         </div>
       </div>
 
@@ -91,7 +90,7 @@ export default function AppShell({ path, signOut, children }) {
         onBlur={(event) => !event.currentTarget.contains(event.relatedTarget) && setHovered(false)}
       >
         <nav className="flex flex-col gap-4 p-3" data-collapsed={!wide}>
-          {NAV.map((item) => {
+          {nav.map((item) => {
             const inner = (
               <>
                 <Icon name={item.icon} className="size-5 shrink-0" />

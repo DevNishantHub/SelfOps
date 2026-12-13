@@ -8,7 +8,9 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [react(), tailwindcss()],
     server: {
-      proxy: { "^/(auth|habtrack|fintrack|chat|health)(/|$)": { target, changeOrigin: true } },
+      proxy: {
+        "^/(auth|account|habtrack|fintrack|chat|health)(/|$)": { target, changeOrigin: true },
+      },
     },
     test: {
       environment: "jsdom",

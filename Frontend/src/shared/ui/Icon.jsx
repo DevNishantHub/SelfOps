@@ -22,6 +22,11 @@ const PATHS = {
   chart: "M12 3v9h9A9 9 0 1 1 12 3zM15 3.5A9 9 0 0 1 20.5 9H15z",
   trend: "M3 17l6-6 4 4 8-8M15 7h6v6",
   tag: "M3 12V4h8l10 10-8 8zM7.5 8.5h.01",
+  user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 20c0-3.5 3.6-6 8-6s8 2.5 8 6",
+  users:
+    "M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 19c0-3 2.9-5 6.5-5s6.5 2 6.5 5M16 4.4a3.5 3.5 0 0 1 0 6.2M18 14.3c2 .6 3.5 2 3.5 4.7",
+  settings: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4v6M9 14v6",
+  camera: "M4 8h3l2-3h6l2 3h3v11H4zM12 17a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z",
 };
 
 export default function Icon({ name, className = "size-5" }) {

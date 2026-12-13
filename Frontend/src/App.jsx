@@ -1,6 +1,10 @@
 import { useEffect } from "react";
 import Login from "./features/auth/Login.jsx";
 import { useSession } from "./features/auth/useSession.js";
+import { AccountProvider } from "./features/account/AccountContext.jsx";
+import AdminPage from "./features/account/AdminPage.jsx";
+import ProfilePage from "./features/account/ProfilePage.jsx";
+import SettingsPage from "./features/account/SettingsPage.jsx";
 import ChatPage from "./features/chat/ChatPage.jsx";
 import AccountsPage from "./features/fintrack/accounts/AccountsPage.jsx";
 import BudgetsPage from "./features/fintrack/budgets/BudgetsPage.jsx";
@@ -38,6 +42,9 @@ const TITLES = {
   "task-edit": "Edit task",
   calendar: "Calendar",
   chat: "Chat Agent",
+  profile: "Profile",
+  settings: "Settings",
+  admin: "Manage users",
   fintrack: "FinTrack",
   "fin-income": "Income",
   "fin-other-income": "Other income",
@@ -86,6 +93,12 @@ function AppPage({ route, token, signOut, search }) {
       return <Calendar token={token} signOut={signOut} />;
     case "chat":
       return <ChatPage token={token} signOut={signOut} />;
+    case "profile":
+      return <ProfilePage token={token} signOut={signOut} />;
+    case "settings":
+      return <SettingsPage token={token} signOut={signOut} />;
+    case "admin":
+      return <AdminPage token={token} signOut={signOut} />;
     case "tasks":
       return <TasksPage token={token} signOut={signOut} selectedId={route.params.id} />;
     case "task-new":
@@ -126,9 +139,11 @@ export default function App() {
   } else if (route.private) {
     page = (
       <div className="workspace app">
-        <AppShell path={pathname} signOut={signOut}>
-          <AppPage route={route} token={session.access_token} signOut={signOut} search={search} />
-        </AppShell>
+        <AccountProvider token={session.access_token} signOut={signOut}>
+          <AppShell path={pathname} signOut={signOut}>
+            <AppPage route={route} token={session.access_token} signOut={signOut} search={search} />
+          </AppShell>
+        </AccountProvider>
       </div>
     );
   } else {
