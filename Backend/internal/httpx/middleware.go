@@ -102,7 +102,7 @@ func SecurityHeaders() Middleware {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			h := w.Header()
 			h.Set("X-Content-Type-Options", "nosniff")
-			h.Set("Referrer-Policy", "no-referrer")
+			h.Set("Referrer-Policy", "strict-origin")
 			h.Set("X-Frame-Options", "DENY")
 			if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
 				h.Set("Strict-Transport-Security", "max-age=63072000; includeSubDomains")

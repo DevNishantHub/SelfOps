@@ -152,14 +152,20 @@ func run() error {
 		mux.Handle("/chat/", login.Protect(chatLimiter.Middleware(httpx.OnceRetryable(db, chatMux))))
 	}
 
+	var handler http.Handler = httpx.FrontendOnly(mux)
 	if dir := env("STATIC_DIR", ""); dir != "" {
-		mux.Handle("/", httpx.SPA(dir))
+		root := http.NewServeMux()
+		for _, path := range []string{"/auth/", "/habtrack/", "/fintrack/", "/chat/", "/health", "/health/"} {
+			root.Handle(path, handler)
+		}
+		root.Handle("/", httpx.SPA(dir))
+		handler = root
 		log.Printf("serving frontend from %s", dir)
 	}
 
 	server := &http.Server{
 		Addr:              env("BIND_ADDR", "127.0.0.1") + ":" + env("PORT", "8080"),
-		Handler:           httpx.Chain(mux, httpx.RequestID(), httpx.Recover(), httpx.Logger(), httpx.SecurityHeaders()),
+		Handler:           httpx.Chain(handler, httpx.RequestID(), httpx.Recover(), httpx.Logger(), httpx.SecurityHeaders()),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
