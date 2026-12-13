@@ -1,13 +1,13 @@
 # SelfOps
 
-SelfOps is an early-stage project for managing personal finances and recurring tasks in one place. It is a single-owner app: one Google account signs in, and everything else stays closed.
+SelfOps is an early-stage project for managing personal finances and recurring tasks in one place. It is a private, invite-only app: people sign in with Google, but only Gmail addresses the admin has allowed can get in, and each person sees only their own data.
 
 **What works today:** HabTrack, with tasks (daily, weekly and long term), repeating tasks, categories, status tracking, a dashboard, and a deadline calendar; FinTrack, with linked accounts (balances follow your entries), transfers, holdings with buys and sells, budgets, recurring items, net worth and a money dashboard; and a Chat Agent for tasks, money entries and financial summaries.
 
 | Part | Stack |
 | --- | --- |
 | `Frontend/` | React 19, Vite, Tailwind CSS 4 |
-| `Backend/` | Go (standard library plus `pgx`), PostgreSQL 17 |
+| `Backend/` | Go (standard library plus `pgx`), PostgreSQL 15 or newer (17 in Compose) |
 
 ## Run locally
 
@@ -36,7 +36,7 @@ It loads `.env` automatically (existing environment variables win), waits briefl
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `DATABASE_URL` | unset | PostgreSQL connection string. Without it `/habtrack/*` answers `503`. |
-| `GOOGLE_CLIENT_ID`, `AUTH_ALLOWED_EMAIL`, `JWT_SECRET` | unset | Sign-in settings. All three are required, otherwise HabTrack stays closed. |
+| `GOOGLE_CLIENT_ID`, `AUTH_ALLOWED_EMAIL`, `JWT_SECRET` | unset | Sign-in settings. All three are required, otherwise HabTrack stays closed. `AUTH_ALLOWED_EMAIL` is the admin. |
 | `PORT` | `8080` | Port to listen on. |
 | `BIND_ADDR` | `127.0.0.1` | Address to bind. Use `0.0.0.0` inside a container. |
 | `STATIC_DIR` | unset | A built frontend (`Frontend/dist`) to serve from the API, with client-side routes handled. |
@@ -59,7 +59,7 @@ Open [localhost:5173](http://localhost:5173/). Vite proxies `/auth/`, `/habtrack
 In `Backend/.env`:
 
 - `GOOGLE_CLIENT_ID`: an OAuth **Web application** client ID from Google Auth Platform. Add the frontend origin (for example `http://localhost:5173`) as an authorized JavaScript origin.
-- `AUTH_ALLOWED_EMAIL`: the owner's exact email address. Any Google account works, Gmail or Workspace. The account's email must be verified.
+- `AUTH_ALLOWED_EMAIL`: the admin's exact email address (any Google account). The admin is the only one who can open **Manage users** (profile menu, top right) and give other **Gmail** addresses access; everyone else needs to be added there before they can sign in. Records saved before accounts existed are handed to the admin on the first start. Each person's tasks and money records are private to them, enforced in every query and by the database's foreign keys. Disabling a user locks them out on their next request; removing a user deletes their records.
 - `JWT_SECRET`: 32 random bytes in standard Base64 (`openssl rand -base64 32`).
 
 Restart the API after editing. Health endpoints are public; everything under `/habtrack` needs a token.
