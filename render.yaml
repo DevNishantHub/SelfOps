@@ -12,9 +12,7 @@ services:
       - key: BIND_ADDR
         value: 0.0.0.0
       - key: DATABASE_URL
-        fromDatabase:
-          name: selfops-db
-          property: connectionString
+        sync: false
       - key: JWT_SECRET
         generateValue: true
       - key: GOOGLE_CLIENT_ID
@@ -22,9 +20,3 @@ services:
       - key: AUTH_ALLOWED_EMAIL
         sync: false
 
-databases:
-  - name: selfops-db
-    region: singapore
-    plan: free
-    postgresMajorVersion: "17"
-    ipAllowList: []
