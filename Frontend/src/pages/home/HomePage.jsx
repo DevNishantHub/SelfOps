@@ -16,7 +16,7 @@ export default function HomePage() {
           </a>
         </nav>
       </header>
-      <main className="poster-layout">
+      <main className="poster-layout home-layout">
         <section className="poster-cover" aria-labelledby="home-title">
           <div className="poster-copy">
             <h1 id="home-title">
@@ -39,18 +39,6 @@ export default function HomePage() {
             <div className="print-clock" />
           </div>
         </section>
-        <nav aria-label="Explore your workspace" className="poster-index">
-          <a href="/dashboard/fintrack">
-            <strong>FinTrack</strong>
-            <span>Accounts, spending &amp; savings</span>
-            <b aria-hidden="true">↗</b>
-          </a>
-          <a href="/dashboard">
-            <strong>HabTrack</strong>
-            <span>Tasks, habits &amp; calendar</span>
-            <b aria-hidden="true">↗</b>
-          </a>
-        </nav>
       </main>
       <LegalLinks />
     </div>
