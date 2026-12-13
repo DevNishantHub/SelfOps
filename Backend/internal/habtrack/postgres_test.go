@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/DevNishantHub/SelfOps/Backend/internal/database"
+	"github.com/DevNishantHub/SelfOps/Backend/internal/users/userstest"
 	"github.com/DevNishantHub/SelfOps/Backend/migrations"
 )
 
@@ -28,9 +29,10 @@ import (
 // Each test owns a fresh schema.
 func newTestServer(t *testing.T) http.Handler {
 	t.Helper()
+	store := newTestStore(t)
 	mux := http.NewServeMux()
-	NewHandler(newTestStore(t)).Register(mux)
-	return mux
+	NewHandler(store).Register(mux)
+	return userstest.As(mux, userstest.Create(t, store.db, "owner@test.dev"))
 }
 
 func newTestStore(t *testing.T) *PostgresStore {
@@ -341,10 +343,12 @@ func TestWeeklyRepeatKeepsWeekday(t *testing.T) {
 func TestHistoryIsHiddenButReachable(t *testing.T) {
 	store := newTestStore(t)
 	h := NewHandler(store)
-	mux := http.NewServeMux()
-	h.Register(mux)
+	inner := http.NewServeMux()
+	h.Register(inner)
+	uid := userstest.Create(t, store.db, "owner@test.dev")
+	mux := userstest.As(inner, uid)
 	ctx := context.Background()
-	if _, err := store.db.Exec("INSERT INTO habtrack_tasks(title,type,deadline,repeat_timezone) VALUES ('Stretch','daily','2026-11-01 10:00Z','UTC')"); err != nil {
+	if _, err := store.db.Exec("INSERT INTO habtrack_tasks(title,type,deadline,repeat_timezone,user_id) VALUES ('Stretch','daily','2026-11-01 10:00Z','UTC',$1)", uid); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.AdvanceRepeats(ctx, time.Date(2026, 11, 3, 8, 0, 0, 0, time.UTC)); err != nil {

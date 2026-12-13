@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/DevNishantHub/SelfOps/Backend/internal/userctx"
 )
 
 // Postgres error codes we translate into friendly errors.
@@ -71,12 +73,16 @@ func mapError(err error) error {
 // CreateTask inserts a new task. created_at is set by the database.
 // A task created directly as "done" gets completed_at stamped immediately.
 func (s *PostgresStore) CreateTask(ctx context.Context, in CreateTaskInput) (Task, error) {
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Task{}, err
+	}
 	var id int64
-	err := s.db.QueryRowContext(ctx, `
-		INSERT INTO habtrack_tasks (title, description, type, status, category_id, deadline, completed_at, repeat_timezone)
-		VALUES ($1, $2, $3, $4, $5, $6, CASE WHEN $4 = 'done' THEN now() END, $7)
+	err = s.db.QueryRowContext(ctx, `
+		INSERT INTO habtrack_tasks (title, description, type, status, category_id, deadline, completed_at, repeat_timezone, user_id)
+		VALUES ($1, $2, $3, $4, $5, $6, CASE WHEN $4 = 'done' THEN now() END, $7, $8)
 		RETURNING id`,
-		in.Title, in.Description, in.Type, in.Status, in.CategoryID, in.Deadline, in.RepeatZone).Scan(&id)
+		in.Title, in.Description, in.Type, in.Status, in.CategoryID, in.Deadline, in.RepeatZone, uid).Scan(&id)
 	if err != nil {
 		return Task{}, mapError(err)
 	}
@@ -85,7 +91,11 @@ func (s *PostgresStore) CreateTask(ctx context.Context, in CreateTaskInput) (Tas
 
 // GetTask returns one task, or ErrNotFound.
 func (s *PostgresStore) GetTask(ctx context.Context, id int64) (Task, error) {
-	t, err := scanTask(s.db.QueryRowContext(ctx, taskSelect+` WHERE t.id = $1`, id))
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Task{}, err
+	}
+	t, err := scanTask(s.db.QueryRowContext(ctx, taskSelect+` WHERE t.id = $1 AND t.user_id = $2`, id, uid))
 	if err != nil {
 		return Task{}, mapError(err)
 	}
@@ -101,10 +111,11 @@ func escapeLike(v string) string {
 // taskWhere builds the WHERE clause (with a leading " WHERE ", or empty) and its
 // arguments for a filter. Past occurrences of repeating tasks are hidden unless
 // the filter asks for history or for one series.
-func taskWhere(f TaskFilter) (string, []any) {
+func taskWhere(f TaskFilter, uid int64) (string, []any) {
+	// Placeholder $1 is always the signed-in user: nothing else is ever listed.
 	var (
-		where []string
-		args  []any
+		where = []string{"t.user_id = $1"}
+		args  = []any{uid}
 	)
 	// add appends a condition; the %d placeholder receives the argument position.
 	add := func(cond string, arg any) {
@@ -141,9 +152,6 @@ func taskWhere(f TaskFilter) (string, []any) {
 	} else if !f.IncludeHistory {
 		where = append(where, "t.superseded_at IS NULL")
 	}
-	if len(where) == 0 {
-		return "", args
-	}
 	return " WHERE " + strings.Join(where, " AND "), args
 }
 
@@ -152,7 +160,11 @@ func taskWhere(f TaskFilter) (string, []any) {
 // without a deadline last, newest first as a tie-breaker (optionally with
 // finished tasks after unfinished ones).
 func (s *PostgresStore) ListTasks(ctx context.Context, f TaskFilter) ([]Task, int, error) {
-	where, args := taskWhere(f)
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	where, args := taskWhere(f, uid)
 
 	var total int
 	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM habtrack_tasks t`+where, args...).Scan(&total); err != nil {
@@ -190,12 +202,16 @@ func (s *PostgresStore) ListTasks(ctx context.Context, f TaskFilter) ([]Task, in
 // PatchTask applies a partial update inside one transaction. The row is locked
 // so concurrent edits cannot overwrite each other.
 func (s *PostgresStore) PatchTask(ctx context.Context, id int64, in UpdateTaskInput, clock func() time.Time) (Task, error) {
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Task{}, err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Task{}, err
 	}
 	defer tx.Rollback()
-	current, err := scanTask(tx.QueryRowContext(ctx, taskSelect+" WHERE t.id = $1 FOR UPDATE OF t", id))
+	current, err := scanTask(tx.QueryRowContext(ctx, taskSelect+" WHERE t.id = $1 AND t.user_id = $2 FOR UPDATE OF t", id, uid))
 	if err != nil {
 		return Task{}, mapError(err)
 	}
@@ -207,15 +223,15 @@ func (s *PostgresStore) PatchTask(ctx context.Context, id int64, in UpdateTaskIn
 		UPDATE habtrack_tasks
 		SET title = $2, description = $3, type = $4, status = $5, category_id = $6,
 		    deadline = $7, completed_at = $8, repeat_timezone = $9, updated_at = now()
-		WHERE id = $1`,
-		t.ID, t.Title, t.Description, t.Type, t.Status, t.CategoryID, t.Deadline, t.CompletedAt, t.RepeatZone)
+		WHERE id = $1 AND user_id = $10`,
+		t.ID, t.Title, t.Description, t.Type, t.Status, t.CategoryID, t.Deadline, t.CompletedAt, t.RepeatZone, uid)
 	if err != nil {
 		return Task{}, mapError(err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return Task{}, ErrNotFound
 	}
-	saved, err := scanTask(tx.QueryRowContext(ctx, taskSelect+" WHERE t.id = $1", id))
+	saved, err := scanTask(tx.QueryRowContext(ctx, taskSelect+" WHERE t.id = $1 AND t.user_id = $2", id, uid))
 	if err != nil {
 		return Task{}, err
 	}
@@ -224,7 +240,11 @@ func (s *PostgresStore) PatchTask(ctx context.Context, id int64, in UpdateTaskIn
 
 // DeleteTask removes a task, or returns ErrNotFound.
 func (s *PostgresStore) DeleteTask(ctx context.Context, id int64) error {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM habtrack_tasks WHERE id = $1`, id)
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return err
+	}
+	res, err := s.db.ExecContext(ctx, `DELETE FROM habtrack_tasks WHERE id = $1 AND user_id = $2`, id, uid)
 	if err != nil {
 		return err
 	}
@@ -237,6 +257,10 @@ func (s *PostgresStore) DeleteTask(ctx context.Context, id int64) error {
 // Summary counts tasks by status and by type, plus how many are overdue.
 // Every status and type appears in the result, with 0 when none match.
 func (s *PostgresStore) Summary(ctx context.Context, now time.Time) (Summary, error) {
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Summary{}, err
+	}
 	sum := Summary{ByStatus: map[Status]int{}, ByType: map[TaskType]int{}}
 	for _, st := range AllStatuses {
 		sum.ByStatus[st] = 0
@@ -245,7 +269,7 @@ func (s *PostgresStore) Summary(ctx context.Context, now time.Time) (Summary, er
 		sum.ByType[ty] = 0
 	}
 
-	rows, err := s.db.QueryContext(ctx, `SELECT status, type, count(*) FROM habtrack_tasks WHERE superseded_at IS NULL GROUP BY status, type`)
+	rows, err := s.db.QueryContext(ctx, `SELECT status, type, count(*) FROM habtrack_tasks WHERE superseded_at IS NULL AND user_id = $1 GROUP BY status, type`, uid)
 	if err != nil {
 		return sum, err
 	}
@@ -268,7 +292,7 @@ func (s *PostgresStore) Summary(ctx context.Context, now time.Time) (Summary, er
 	}
 
 	err = s.db.QueryRowContext(ctx,
-		`SELECT count(*) FROM habtrack_tasks WHERE superseded_at IS NULL AND deadline < $1 AND status <> 'done'`, now).Scan(&sum.Overdue)
+		`SELECT count(*) FROM habtrack_tasks WHERE superseded_at IS NULL AND deadline < $1 AND status <> 'done' AND user_id = $2`, now, uid).Scan(&sum.Overdue)
 	return sum, err
 }
 
@@ -286,9 +310,13 @@ func scanCategory(r rowScanner) (Category, error) {
 
 // CreateCategory inserts a category; names are unique ignoring case.
 func (s *PostgresStore) CreateCategory(ctx context.Context, name string, color *string) (Category, error) {
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Category{}, err
+	}
 	c, err := scanCategory(s.db.QueryRowContext(ctx, `
-		INSERT INTO habtrack_categories (name, color) VALUES ($1, $2)
-		RETURNING id, name, color, created_at`, name, color))
+		INSERT INTO habtrack_categories (name, color, user_id) VALUES ($1, $2, $3)
+		RETURNING id, name, color, created_at`, name, color, uid))
 	if err != nil {
 		return Category{}, mapError(err)
 	}
@@ -297,7 +325,11 @@ func (s *PostgresStore) CreateCategory(ctx context.Context, name string, color *
 
 // GetCategory returns one category, or ErrNotFound.
 func (s *PostgresStore) GetCategory(ctx context.Context, id int64) (Category, error) {
-	c, err := scanCategory(s.db.QueryRowContext(ctx, categorySelect+` WHERE id = $1`, id))
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Category{}, err
+	}
+	c, err := scanCategory(s.db.QueryRowContext(ctx, categorySelect+` WHERE id = $1 AND user_id = $2`, id, uid))
 	if err != nil {
 		return Category{}, mapError(err)
 	}
@@ -306,7 +338,11 @@ func (s *PostgresStore) GetCategory(ctx context.Context, id int64) (Category, er
 
 // ListCategories returns all categories ordered by name.
 func (s *PostgresStore) ListCategories(ctx context.Context) ([]Category, error) {
-	rows, err := s.db.QueryContext(ctx, categorySelect+` ORDER BY lower(name)`)
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, categorySelect+` WHERE user_id = $1 ORDER BY lower(name)`, uid)
 	if err != nil {
 		return nil, err
 	}
@@ -325,9 +361,14 @@ func (s *PostgresStore) ListCategories(ctx context.Context) ([]Category, error) 
 
 // PatchCategory updates supplied fields of an existing category.
 func (s *PostgresStore) PatchCategory(ctx context.Context, id int64, in CategoryInput) (Category, error) {
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Category{}, err
+	}
 	updated, err := scanCategory(s.db.QueryRowContext(ctx, `
-		UPDATE habtrack_categories SET name = COALESCE($2, name), color = CASE WHEN $3 THEN $4 ELSE color END WHERE id = $1
-		RETURNING id, name, color, created_at`, id, in.Name, in.Color.Set, in.Color.Value))
+		UPDATE habtrack_categories SET name = COALESCE($2, name), color = CASE WHEN $3 THEN $4 ELSE color END
+		WHERE id = $1 AND user_id = $5
+		RETURNING id, name, color, created_at`, id, in.Name, in.Color.Set, in.Color.Value, uid))
 	if err != nil {
 		return Category{}, mapError(err)
 	}
@@ -336,7 +377,11 @@ func (s *PostgresStore) PatchCategory(ctx context.Context, id int64, in Category
 
 // DeleteCategory removes a category; the database clears it from its tasks.
 func (s *PostgresStore) DeleteCategory(ctx context.Context, id int64) error {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM habtrack_categories WHERE id = $1`, id)
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return err
+	}
+	res, err := s.db.ExecContext(ctx, `DELETE FROM habtrack_categories WHERE id = $1 AND user_id = $2`, id, uid)
 	if err != nil {
 		return err
 	}
@@ -365,7 +410,7 @@ func (s *PostgresStore) AdvanceRepeats(ctx context.Context, now time.Time) error
 // Use Asia/Kolkata for date arithmetic while preserving the configured name.
 const advanceRepeatsSQL = `
 WITH due AS MATERIALIZED (
-  SELECT t.id, t.title, t.description, t.type, t.category_id, t.repeat_timezone,
+  SELECT t.id, t.user_id, t.title, t.description, t.type, t.category_id, t.repeat_timezone,
          z.calc_timezone,
          COALESCE(t.series_id, t.id) AS series_id,
          t.deadline AT TIME ZONE z.calc_timezone AS local_due,
@@ -391,8 +436,8 @@ WITH due AS MATERIALIZED (
   FROM due WHERE t.id = due.id
   RETURNING t.id
 )
-INSERT INTO habtrack_tasks (title, description, type, category_id, deadline, repeat_timezone, series_id)
-SELECT d.title, d.description, d.type, d.category_id,
+INSERT INTO habtrack_tasks (user_id, title, description, type, category_id, deadline, repeat_timezone, series_id)
+SELECT d.user_id, d.title, d.description, d.type, d.category_id,
        (d.local_due + (d.gap / d.step * d.step) * interval '1 day') AT TIME ZONE d.calc_timezone,
        d.repeat_timezone, d.series_id
 FROM due d JOIN retired r USING (id)`

@@ -21,6 +21,8 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/DevNishantHub/SelfOps/Backend/internal/database"
+	"github.com/DevNishantHub/SelfOps/Backend/internal/users"
+	"github.com/DevNishantHub/SelfOps/Backend/internal/users/userstest"
 	"github.com/DevNishantHub/SelfOps/Backend/migrations"
 )
 
@@ -35,7 +37,7 @@ func newTestServer(t *testing.T) http.Handler {
 	}
 	mux := http.NewServeMux()
 	NewHandler(NewPostgresStore(db)).Register(mux)
-	return httpx.Once(db, mux)
+	return userstest.As(httpx.Once(db, mux), userstest.Create(t, db, "owner@test.dev"))
 }
 
 // newTestDB returns a connection to a fresh, empty schema (no tables yet).
@@ -872,8 +874,14 @@ func TestUpgradeFromOldSchema(t *testing.T) {
 	if err := database.Migrate(ctx, db, all); err != nil {
 		t.Fatalf("upgrade: %v", err)
 	}
-	mux := http.NewServeMux()
-	NewHandler(NewPostgresStore(db)).Register(mux)
+	// The first start after the upgrade hands the old records to the admin.
+	admin, err := users.NewPostgresStore(db).EnsureAdmin(ctx, "owner@test.dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inner := http.NewServeMux()
+	NewHandler(NewPostgresStore(db)).Register(inner)
+	mux := userstest.As(inner, admin.ID)
 
 	// Balances are exactly what was typed before.
 	items, _ := list(t, mux, "/fintrack/accounts")

@@ -11,6 +11,7 @@ import (
 
 	"github.com/DevNishantHub/SelfOps/Backend/internal/database"
 	"github.com/DevNishantHub/SelfOps/Backend/internal/fintrack"
+	"github.com/DevNishantHub/SelfOps/Backend/internal/users/userstest"
 	"github.com/DevNishantHub/SelfOps/Backend/migrations"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -48,6 +49,7 @@ func TestFinanceToolsWithPostgres(t *testing.T) {
 	if err := database.Migrate(ctx, db, migrations.Files); err != nil {
 		t.Fatal(err)
 	}
+	ctx = userstest.Ctx(userstest.Create(t, db, "owner@test.dev"))
 	box := toolbox{finance: fintrack.NewPostgresStore(db), now: func() time.Time { return time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC) }, loc: time.UTC}
 	call := func(tool, payload string) map[string]any {
 		t.Helper()

@@ -26,6 +26,7 @@ import (
 	"github.com/DevNishantHub/SelfOps/Backend/internal/habtrack"
 	"github.com/DevNishantHub/SelfOps/Backend/internal/health"
 	"github.com/DevNishantHub/SelfOps/Backend/internal/httpx"
+	"github.com/DevNishantHub/SelfOps/Backend/internal/users"
 	"github.com/DevNishantHub/SelfOps/Backend/migrations"
 )
 
@@ -64,17 +65,20 @@ func run() error {
 	defer stop()
 
 	clientID := os.Getenv("GOOGLE_CLIENT_ID")
-	login := auth.New(clientID, os.Getenv("AUTH_ALLOWED_EMAIL"), os.Getenv("JWT_SECRET"))
-	if login == nil {
-		log.Print("Auth unavailable. Check GOOGLE_CLIENT_ID, AUTH_ALLOWED_EMAIL and JWT_SECRET")
-	}
+	// AUTH_ALLOWED_EMAIL is the admin: the only account that can open the admin
+	// page and give other Gmail addresses access.
+	adminEmail := auth.NormalizeEmail(os.Getenv("AUTH_ALLOWED_EMAIL"))
+	secret := os.Getenv("JWT_SECRET")
 
 	mux := http.NewServeMux()
+	var login *auth.Service                      // set below once the user directory exists
 	limiter := httpx.NewLimiter(10, time.Minute) // sign-in attempts per client per minute
 	limiter.TrustProxy = env("TRUST_PROXY", "") == "1"
-	mux.Handle("POST /auth/google", limiter.Middleware(http.HandlerFunc(login.Login)))
-	mux.HandleFunc("POST /auth/refresh", login.Refresh)
-	mux.HandleFunc("POST /auth/logout", login.Logout)
+	// login is nil until the user directory is ready; a nil *auth.Service
+	// answers every request with "authentication unavailable".
+	mux.Handle("POST /auth/google", limiter.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { login.Login(w, r) })))
+	mux.HandleFunc("POST /auth/refresh", func(w http.ResponseWriter, r *http.Request) { login.Refresh(w, r) })
+	mux.HandleFunc("POST /auth/logout", func(w http.ResponseWriter, r *http.Request) { login.Logout(w, r) })
 	mux.HandleFunc("GET /auth/client-id", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if login == nil {
@@ -93,6 +97,8 @@ func run() error {
 		unavailable := func(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "database unavailable", http.StatusServiceUnavailable)
 		}
+		log.Print("Auth unavailable without a database: the allow-list of users is stored there")
+		mux.HandleFunc("/account/", unavailable)
 		mux.HandleFunc("/habtrack/", unavailable)
 		mux.HandleFunc("/fintrack/", unavailable)
 		mux.HandleFunc("/chat/", unavailable)
@@ -117,6 +123,26 @@ func run() error {
 		if err != nil {
 			return fmt.Errorf("database migration failed: %w", err)
 		}
+
+		// The admin (AUTH_ALLOWED_EMAIL) always exists; records saved before
+		// accounts existed are handed to them on first start.
+		userStore := users.NewPostgresStore(db)
+		if auth.ValidEmail(adminEmail) {
+			ensureCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			_, err := userStore.EnsureAdmin(ensureCtx, adminEmail)
+			cancel()
+			if err != nil {
+				return fmt.Errorf("could not set up the admin account: %w", err)
+			}
+			login = auth.New(clientID, adminEmail, secret, userStore)
+		}
+		if login == nil {
+			log.Print("Auth unavailable. Check GOOGLE_CLIENT_ID, AUTH_ALLOWED_EMAIL and JWT_SECRET")
+		}
+
+		accountMux := http.NewServeMux()
+		users.NewHandler(userStore).Register(accountMux)
+		mux.Handle("/account/", login.Protect(accountMux))
 
 		store := habtrack.NewPostgresStore(db)
 		go store.RunRepeater(ctx, time.Minute, time.Now) // starts new occurrences of repeating tasks
@@ -155,7 +181,7 @@ func run() error {
 	var handler http.Handler = httpx.FrontendOnly(mux)
 	if dir := env("STATIC_DIR", ""); dir != "" {
 		root := http.NewServeMux()
-		for _, path := range []string{"/auth/", "/habtrack/", "/fintrack/", "/chat/", "/health", "/health/"} {
+		for _, path := range []string{"/auth/", "/account/", "/habtrack/", "/fintrack/", "/chat/", "/health", "/health/"} {
 			root.Handle(path, handler)
 		}
 		root.Handle("/", httpx.SPA(dir))

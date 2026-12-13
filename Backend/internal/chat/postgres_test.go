@@ -3,13 +3,16 @@ package chat
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"testing"
+	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/DevNishantHub/SelfOps/Backend/internal/database"
 	"github.com/DevNishantHub/SelfOps/Backend/internal/habtrack"
+	"github.com/DevNishantHub/SelfOps/Backend/internal/users/userstest"
 	"github.com/DevNishantHub/SelfOps/Backend/migrations"
 )
 
@@ -34,6 +37,8 @@ func TestAgentWithPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := habtrack.NewPostgresStore(db)
+	// This database is shared, so use a fresh user rather than a fixed address.
+	ctx = userstest.Ctx(userstest.Create(t, db, fmt.Sprintf("chat-%d@test.dev", time.Now().UnixNano())))
 
 	g := &fakeGemini{script: []string{
 		callResponse("create_category", `{"name":"Study"}`, "1"),

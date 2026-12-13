@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/DevNishantHub/SelfOps/Backend/internal/userctx"
 )
 
 // Postgres error codes we translate into friendly errors.
@@ -122,11 +124,19 @@ func collect[T any](ctx context.Context, q querier, scan func(rowScanner) (T, er
 
 // listPage runs the page query and the matching count. `where` is a SQL
 // condition over the table, using $1 and $2 as the optional from/to dates and
-// further placeholders for extra filters, whose values are in extra.
-// The page query gets LIMIT and OFFSET as the last two parameters.
+// further placeholders for extra filters, whose values are in extra. userCol
+// is the table's user_id column (such as "e.user_id"): only the signed-in
+// user's rows are ever counted or listed. The page query gets LIMIT and OFFSET
+// as the last two parameters.
 func listPage[T any](ctx context.Context, db connection, scan func(rowScanner) (T, error),
-	selectSQL, from, where, order string, f ListFilter, extra ...any) ([]T, int, error) {
+	selectSQL, from, where, order, userCol string, f ListFilter, extra ...any) ([]T, int, error) {
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
 	args := append([]any{nullDate(f.From), nullDate(f.To)}, extra...)
+	args = append(args, uid)
+	where = `(` + where + `) AND ` + userCol + ` = $` + strconv.Itoa(len(args))
 
 	var total int
 	if err := db.QueryRowContext(ctx, `SELECT count(*) `+from+` WHERE `+where, args...).Scan(&total); err != nil {
@@ -143,7 +153,11 @@ func listPage[T any](ctx context.Context, db connection, scan func(rowScanner) (
 // that other rows still point to (an account with transfers, a holding with
 // transactions) is refused with ErrInUse instead of being deleted.
 func deleteByID(ctx context.Context, db connection, table string, id int64) error {
-	res, err := db.ExecContext(ctx, `DELETE FROM `+table+` WHERE id = $1`, id)
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return err
+	}
+	res, err := db.ExecContext(ctx, `DELETE FROM `+table+` WHERE id = $1 AND user_id = $2`, id, uid)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == pgForeignKeyViolation {
@@ -172,26 +186,38 @@ func scanCategory(r rowScanner) (Category, error) {
 }
 
 func (r categoryRepo) List(ctx context.Context, f ListFilter) ([]Category, int, error) {
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
 	var total int
-	if err := r.db.QueryRowContext(ctx, `SELECT count(*) FROM fintrack_categories`).Scan(&total); err != nil {
+	if err := r.db.QueryRowContext(ctx, `SELECT count(*) FROM fintrack_categories WHERE user_id = $1`, uid).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	items, err := collect(ctx, r.db, scanCategory,
-		categorySelect+` FROM fintrack_categories ORDER BY lower(name), id LIMIT $1 OFFSET $2`, f.Limit, f.Offset)
+		categorySelect+` FROM fintrack_categories WHERE user_id = $3 ORDER BY lower(name), id LIMIT $1 OFFSET $2`, f.Limit, f.Offset, uid)
 	return items, total, err
 }
 
 func (r categoryRepo) Create(ctx context.Context, in CategoryInput) (Category, error) {
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Category{}, err
+	}
 	c, err := scanCategory(r.db.QueryRowContext(ctx,
-		`INSERT INTO fintrack_categories (name, color) VALUES ($1, $2) RETURNING id, name, color, created_at`,
-		in.Name, in.Color))
+		`INSERT INTO fintrack_categories (name, color, user_id) VALUES ($1, $2, $3) RETURNING id, name, color, created_at`,
+		in.Name, in.Color, uid))
 	return c, mapError(err)
 }
 
 func (r categoryRepo) Replace(ctx context.Context, id int64, in CategoryInput) (Category, error) {
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Category{}, err
+	}
 	c, err := scanCategory(r.db.QueryRowContext(ctx,
-		`UPDATE fintrack_categories SET name = $2, color = $3 WHERE id = $1 RETURNING id, name, color, created_at`,
-		id, in.Name, in.Color))
+		`UPDATE fintrack_categories SET name = $2, color = $3 WHERE id = $1 AND user_id = $4 RETURNING id, name, color, created_at`,
+		id, in.Name, in.Color, uid))
 	return c, mapError(err)
 }
 
@@ -211,8 +237,13 @@ func (r categoryRepo) DeleteReassign(ctx context.Context, id int64, to *int64, o
 		column:   "category_id",
 		after: func(ctx context.Context, tx *sql.Tx, id, to int64) error {
 			// Keep the budget on the new category unless it already has one.
-			_, err := tx.ExecContext(ctx, `UPDATE fintrack_budgets SET category_id = $2
-				WHERE category_id = $1 AND NOT EXISTS (SELECT 1 FROM fintrack_budgets WHERE category_id = $2)`, id, to)
+			uid, err := userctx.ID(ctx)
+			if err != nil {
+				return err
+			}
+			_, err = tx.ExecContext(ctx, `UPDATE fintrack_budgets SET category_id = $2
+				WHERE category_id = $1 AND user_id = $3
+				  AND NOT EXISTS (SELECT 1 FROM fintrack_budgets WHERE category_id = $2 AND user_id = $3)`, id, to, uid)
 			return err
 		},
 	})
@@ -235,6 +266,10 @@ type reassignPlan struct {
 // that uses it to plan.to (see Reassigner). Table and column names come from
 // constants in this file.
 func reassignDelete(ctx context.Context, db connection, p reassignPlan) error {
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return err
+	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -242,14 +277,14 @@ func reassignDelete(ctx context.Context, db connection, p reassignPlan) error {
 	defer tx.Rollback() // no-op after Commit
 
 	var one int
-	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM `+p.table+` WHERE id = $1 FOR UPDATE`, p.id).Scan(&one); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM `+p.table+` WHERE id = $1 AND user_id = $2 FOR UPDATE`, p.id, uid).Scan(&one); err != nil {
 		return mapError(err)
 	}
 	if p.to != nil {
 		if *p.to == p.id {
 			return invalid("choose a different one to move the entries to")
 		}
-		if err := tx.QueryRowContext(ctx, `SELECT 1 FROM `+p.table+` WHERE id = $1`, *p.to).Scan(&one); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT 1 FROM `+p.table+` WHERE id = $1 AND user_id = $2`, *p.to, uid).Scan(&one); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return ErrUnknownReference
 			}
@@ -261,7 +296,7 @@ func reassignDelete(ctx context.Context, db connection, p reassignPlan) error {
 			}
 		}
 		for _, t := range p.moves {
-			if _, err := tx.ExecContext(ctx, `UPDATE `+t+` SET `+p.column+` = $2 WHERE `+p.column+` = $1`, p.id, *p.to); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE `+t+` SET `+p.column+` = $2 WHERE `+p.column+` = $1 AND user_id = $3`, p.id, *p.to, uid); err != nil {
 				return mapError(err)
 			}
 		}
@@ -273,7 +308,7 @@ func reassignDelete(ctx context.Context, db connection, p reassignPlan) error {
 	} else if !p.orphan {
 		for _, t := range p.blockers {
 			var used bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM `+t+` WHERE `+p.column+` = $1)`, p.id).Scan(&used); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM `+t+` WHERE `+p.column+` = $1 AND user_id = $2)`, p.id, uid).Scan(&used); err != nil {
 				return err
 			}
 			if used {
@@ -281,7 +316,7 @@ func reassignDelete(ctx context.Context, db connection, p reassignPlan) error {
 			}
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM `+p.table+` WHERE id = $1`, p.id); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM `+p.table+` WHERE id = $1 AND user_id = $2`, p.id, uid); err != nil {
 		return mapError(err)
 	}
 	return tx.Commit()
@@ -302,37 +337,49 @@ func scanSource(r rowScanner) (IncomeSource, error) {
 }
 
 func (r sourceRepo) List(ctx context.Context, f ListFilter) ([]IncomeSource, int, error) {
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
 	var total int
-	if err := r.db.QueryRowContext(ctx, `SELECT count(*) FROM fintrack_income_sources WHERE ($1 = '' OR kind = $1)`, f.Kind).Scan(&total); err != nil {
+	if err := r.db.QueryRowContext(ctx, `SELECT count(*) FROM fintrack_income_sources WHERE ($1 = '' OR kind = $1) AND user_id = $2`, f.Kind, uid).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	items, err := collect(ctx, r.db, scanSource,
-		`SELECT `+sourceColumns+` FROM fintrack_income_sources WHERE ($1 = '' OR kind = $1)
-		 ORDER BY lower(name), id LIMIT $2 OFFSET $3`, f.Kind, f.Limit, f.Offset)
+		`SELECT `+sourceColumns+` FROM fintrack_income_sources WHERE ($1 = '' OR kind = $1) AND user_id = $4
+		 ORDER BY lower(name), id LIMIT $2 OFFSET $3`, f.Kind, f.Limit, f.Offset, uid)
 	return items, total, err
 }
 
 func (r sourceRepo) Create(ctx context.Context, in IncomeSourceInput) (IncomeSource, error) {
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return IncomeSource{}, err
+	}
 	s, err := scanSource(r.db.QueryRowContext(ctx,
-		`INSERT INTO fintrack_income_sources (name, kind) VALUES ($1, $2) RETURNING `+sourceColumns, in.Name, in.Kind))
+		`INSERT INTO fintrack_income_sources (name, kind, user_id) VALUES ($1, $2, $3) RETURNING `+sourceColumns, in.Name, in.Kind, uid))
 	return s, mapError(err)
 }
 
 // Replace renames a source. Changing its kind is refused while income of the
 // old kind still uses it.
 func (r sourceRepo) Replace(ctx context.Context, id int64, in IncomeSourceInput) (IncomeSource, error) {
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return IncomeSource{}, err
+	}
 	var used bool
 	if err := r.db.QueryRowContext(ctx,
 		`SELECT EXISTS (SELECT 1 FROM fintrack_income i JOIN fintrack_income_sources s ON s.id = i.source_id
-		                 WHERE s.id = $1 AND s.kind <> $2)`, id, in.Kind).Scan(&used); err != nil {
+		                 WHERE s.id = $1 AND s.kind <> $2 AND s.user_id = $3)`, id, in.Kind, uid).Scan(&used); err != nil {
 		return IncomeSource{}, err
 	}
 	if used {
 		return IncomeSource{}, invalid("this source is used by income of the other kind; move that income first")
 	}
 	s, err := scanSource(r.db.QueryRowContext(ctx,
-		`UPDATE fintrack_income_sources SET name = $2, kind = $3 WHERE id = $1 RETURNING `+sourceColumns,
-		id, in.Name, in.Kind))
+		`UPDATE fintrack_income_sources SET name = $2, kind = $3 WHERE id = $1 AND user_id = $4 RETURNING `+sourceColumns,
+		id, in.Name, in.Kind, uid))
 	return s, mapError(err)
 }
 
@@ -349,10 +396,15 @@ func (r sourceRepo) DeleteReassign(ctx context.Context, id int64, to *int64, orp
 		moves: []string{"fintrack_income", "fintrack_recurring"}, blockers: []string{"fintrack_income", "fintrack_recurring"},
 		column: "source_id",
 		check: func(ctx context.Context, tx *sql.Tx, id, to int64) error {
+			uid, err := userctx.ID(ctx)
+			if err != nil {
+				return err
+			}
 			var same bool
 			if err := tx.QueryRowContext(ctx,
-				`SELECT (SELECT kind FROM fintrack_income_sources WHERE id = $1) = (SELECT kind FROM fintrack_income_sources WHERE id = $2)`,
-				id, to).Scan(&same); err != nil {
+				`SELECT (SELECT kind FROM fintrack_income_sources WHERE id = $1 AND user_id = $3)
+				      = (SELECT kind FROM fintrack_income_sources WHERE id = $2 AND user_id = $3)`,
+				id, to, uid).Scan(&same); err != nil {
 				return err
 			}
 			if !same {
@@ -368,8 +420,12 @@ func checkSource(ctx context.Context, q querier, id *int64, kind string) error {
 	if id == nil {
 		return nil
 	}
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return err
+	}
 	var got string
-	if err := q.QueryRowContext(ctx, `SELECT kind FROM fintrack_income_sources WHERE id = $1`, *id).Scan(&got); err != nil {
+	if err := q.QueryRowContext(ctx, `SELECT kind FROM fintrack_income_sources WHERE id = $1 AND user_id = $2`, *id, uid).Scan(&got); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrUnknownReference
 		}
@@ -433,25 +489,37 @@ func storedOpening(kind string, v int64) int64 {
 }
 
 func (r accountRepo) get(ctx context.Context, q querier, id int64) (Account, error) {
-	a, err := scanAccount(q.QueryRowContext(ctx, accountSelect+` WHERE a.id = $1`, id))
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Account{}, err
+	}
+	a, err := scanAccount(q.QueryRowContext(ctx, accountSelect+` WHERE a.id = $1 AND a.user_id = $2`, id, uid))
 	return a, mapError(err)
 }
 
 func (r accountRepo) List(ctx context.Context, f ListFilter) ([]Account, int, error) {
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
 	var total int
-	if err := r.db.QueryRowContext(ctx, `SELECT count(*) FROM fintrack_accounts`).Scan(&total); err != nil {
+	if err := r.db.QueryRowContext(ctx, `SELECT count(*) FROM fintrack_accounts WHERE user_id = $1`, uid).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	items, err := collect(ctx, r.db, scanAccount,
-		accountSelect+` ORDER BY lower(a.name), a.id LIMIT $1 OFFSET $2`, f.Limit, f.Offset)
+		accountSelect+` WHERE a.user_id = $3 ORDER BY lower(a.name), a.id LIMIT $1 OFFSET $2`, f.Limit, f.Offset, uid)
 	return items, total, err
 }
 
 func (r accountRepo) Create(ctx context.Context, in AccountInput) (Account, error) {
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Account{}, err
+	}
 	var id int64
-	err := r.db.QueryRowContext(ctx,
-		`INSERT INTO fintrack_accounts (name, kind, opening_balance_minor) VALUES ($1, $2, $3) RETURNING id`,
-		in.Name, in.Kind, storedOpening(in.Kind, in.OpeningBalanceMinor)).Scan(&id)
+	err = r.db.QueryRowContext(ctx,
+		`INSERT INTO fintrack_accounts (name, kind, opening_balance_minor, user_id) VALUES ($1, $2, $3, $4) RETURNING id`,
+		in.Name, in.Kind, storedOpening(in.Kind, in.OpeningBalanceMinor), uid).Scan(&id)
 	if err != nil {
 		return Account{}, mapError(err)
 	}
@@ -459,9 +527,13 @@ func (r accountRepo) Create(ctx context.Context, in AccountInput) (Account, erro
 }
 
 func (r accountRepo) Replace(ctx context.Context, id int64, in AccountInput) (Account, error) {
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Account{}, err
+	}
 	res, err := r.db.ExecContext(ctx,
-		`UPDATE fintrack_accounts SET name = $2, kind = $3, opening_balance_minor = $4, updated_at = now() WHERE id = $1`,
-		id, in.Name, in.Kind, storedOpening(in.Kind, in.OpeningBalanceMinor))
+		`UPDATE fintrack_accounts SET name = $2, kind = $3, opening_balance_minor = $4, updated_at = now() WHERE id = $1 AND user_id = $5`,
+		id, in.Name, in.Kind, storedOpening(in.Kind, in.OpeningBalanceMinor), uid)
 	if err != nil {
 		return Account{}, mapError(err)
 	}
@@ -477,6 +549,10 @@ func (r accountRepo) Delete(ctx context.Context, id int64) error {
 
 // Reconcile implements Store.Reconcile.
 func (s *PostgresStore) Reconcile(ctx context.Context, id int64, in ReconcileInput) (Reconciliation, error) {
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Reconciliation{}, err
+	}
 	repo := accountRepo{s.db}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -485,7 +561,7 @@ func (s *PostgresStore) Reconcile(ctx context.Context, id int64, in ReconcileInp
 	defer tx.Rollback()
 
 	var one int
-	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM fintrack_accounts WHERE id = $1 FOR UPDATE`, id).Scan(&one); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM fintrack_accounts WHERE id = $1 AND user_id = $2 FOR UPDATE`, id, uid).Scan(&one); err != nil {
 		return Reconciliation{}, mapError(err)
 	}
 	acc, err := repo.get(ctx, tx, id)
@@ -495,13 +571,13 @@ func (s *PostgresStore) Reconcile(ctx context.Context, id int64, in ReconcileInp
 	entered := storedOpening(acc.Kind, in.BalanceMinor) // signed, like the balance
 	drift := entered - acc.BalanceMinor
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO fintrack_account_checks (account_id, checked_on, expected_minor, entered_minor, drift_minor)
-		 VALUES ($1, $2::date, $3, $4, $5)`, id, in.CheckedOn, acc.BalanceMinor, entered, drift); err != nil {
+		`INSERT INTO fintrack_account_checks (account_id, checked_on, expected_minor, entered_minor, drift_minor, user_id)
+		 VALUES ($1, $2::date, $3, $4, $5, $6)`, id, in.CheckedOn, acc.BalanceMinor, entered, drift, uid); err != nil {
 		return Reconciliation{}, err
 	}
 	if _, err := tx.ExecContext(ctx,
-		`UPDATE fintrack_accounts SET opening_balance_minor = opening_balance_minor + $2, updated_at = now() WHERE id = $1`,
-		id, drift); err != nil {
+		`UPDATE fintrack_accounts SET opening_balance_minor = opening_balance_minor + $2, updated_at = now() WHERE id = $1 AND user_id = $3`,
+		id, drift, uid); err != nil {
 		return Reconciliation{}, err
 	}
 	out := Reconciliation{ExpectedMinor: acc.BalanceMinor, EnteredMinor: entered, DriftMinor: drift}
@@ -541,7 +617,11 @@ func scanIncome(r rowScanner) (Income, error) {
 }
 
 func (r incomeRepo) get(ctx context.Context, id int64) (Income, error) {
-	i, err := scanIncome(r.db.QueryRowContext(ctx, incomeSelect+` `+incomeFrom+` WHERE i.id = $1`, id))
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Income{}, err
+	}
+	i, err := scanIncome(r.db.QueryRowContext(ctx, incomeSelect+` `+incomeFrom+` WHERE i.id = $1 AND i.user_id = $2`, id, uid))
 	return i, mapError(err)
 }
 
@@ -550,18 +630,22 @@ func (r incomeRepo) List(ctx context.Context, f ListFilter) ([]Income, int, erro
 		`($1::date IS NULL OR i.received_on >= $1::date) AND ($2::date IS NULL OR i.received_on <= $2::date)
 		 AND ($3 = '' OR i.kind = $3) AND ($4::bigint IS NULL OR i.account_id = $4::bigint)
 		 AND ($5::bigint IS NULL OR i.holding_id = $5::bigint) AND ($6::bigint IS NULL OR i.category_id = $6::bigint)`,
-		`i.received_on DESC, i.id DESC`, f, f.Kind, f.AccountID, f.HoldingID, f.CategoryID)
+		`i.received_on DESC, i.id DESC`, `i.user_id`, f, f.Kind, f.AccountID, f.HoldingID, f.CategoryID)
 }
 
 func (r incomeRepo) Create(ctx context.Context, in IncomeInput) (Income, error) {
 	if err := checkSource(ctx, r.db, in.SourceID, in.Kind); err != nil {
 		return Income{}, err
 	}
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Income{}, err
+	}
 	var id int64
-	err := r.db.QueryRowContext(ctx,
-		`INSERT INTO fintrack_income (kind, source_id, amount_minor, received_on, account_id, holding_id, category_id, note)
-		 VALUES ($1, $2, $3, $4::date, $5, $6, $7, $8) RETURNING id`,
-		in.Kind, in.SourceID, in.AmountMinor, in.ReceivedOn, in.AccountID, in.HoldingID, in.CategoryID, in.Note).Scan(&id)
+	err = r.db.QueryRowContext(ctx,
+		`INSERT INTO fintrack_income (kind, source_id, amount_minor, received_on, account_id, holding_id, category_id, note, user_id)
+		 VALUES ($1, $2, $3, $4::date, $5, $6, $7, $8, $9) RETURNING id`,
+		in.Kind, in.SourceID, in.AmountMinor, in.ReceivedOn, in.AccountID, in.HoldingID, in.CategoryID, in.Note, uid).Scan(&id)
 	if err != nil {
 		return Income{}, mapError(err)
 	}
@@ -572,11 +656,15 @@ func (r incomeRepo) Replace(ctx context.Context, id int64, in IncomeInput) (Inco
 	if err := checkSource(ctx, r.db, in.SourceID, in.Kind); err != nil {
 		return Income{}, err
 	}
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Income{}, err
+	}
 	res, err := r.db.ExecContext(ctx,
 		`UPDATE fintrack_income SET kind = $2, source_id = $3, amount_minor = $4, received_on = $5::date,
 		        account_id = $6, holding_id = $7, category_id = $8, note = $9
-		 WHERE id = $1`,
-		id, in.Kind, in.SourceID, in.AmountMinor, in.ReceivedOn, in.AccountID, in.HoldingID, in.CategoryID, in.Note)
+		 WHERE id = $1 AND user_id = $10`,
+		id, in.Kind, in.SourceID, in.AmountMinor, in.ReceivedOn, in.AccountID, in.HoldingID, in.CategoryID, in.Note, uid)
 	if err != nil {
 		return Income{}, mapError(err)
 	}
@@ -612,7 +700,11 @@ func scanExpense(r rowScanner) (Expense, error) {
 }
 
 func (r expenseRepo) get(ctx context.Context, id int64) (Expense, error) {
-	e, err := scanExpense(r.db.QueryRowContext(ctx, expenseSelect+` `+expenseFrom+` WHERE e.id = $1`, id))
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Expense{}, err
+	}
+	e, err := scanExpense(r.db.QueryRowContext(ctx, expenseSelect+` `+expenseFrom+` WHERE e.id = $1 AND e.user_id = $2`, id, uid))
 	return e, mapError(err)
 }
 
@@ -620,15 +712,19 @@ func (r expenseRepo) List(ctx context.Context, f ListFilter) ([]Expense, int, er
 	return listPage(ctx, r.db, scanExpense, expenseSelect, expenseFrom,
 		`($1::date IS NULL OR e.spent_on >= $1::date) AND ($2::date IS NULL OR e.spent_on <= $2::date)
 		 AND ($3::bigint IS NULL OR e.category_id = $3::bigint) AND ($4::bigint IS NULL OR e.account_id = $4::bigint)`,
-		`e.spent_on DESC, e.id DESC`, f, f.CategoryID, f.AccountID)
+		`e.spent_on DESC, e.id DESC`, `e.user_id`, f, f.CategoryID, f.AccountID)
 }
 
 func (r expenseRepo) Create(ctx context.Context, in ExpenseInput) (Expense, error) {
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Expense{}, err
+	}
 	var id int64
-	err := r.db.QueryRowContext(ctx,
-		`INSERT INTO fintrack_expenses (category_id, account_id, amount_minor, spent_on, note)
-		 VALUES ($1, $2, $3, $4::date, $5) RETURNING id`,
-		in.CategoryID, in.AccountID, in.AmountMinor, in.SpentOn, in.Note).Scan(&id)
+	err = r.db.QueryRowContext(ctx,
+		`INSERT INTO fintrack_expenses (category_id, account_id, amount_minor, spent_on, note, user_id)
+		 VALUES ($1, $2, $3, $4::date, $5, $6) RETURNING id`,
+		in.CategoryID, in.AccountID, in.AmountMinor, in.SpentOn, in.Note, uid).Scan(&id)
 	if err != nil {
 		return Expense{}, mapError(err)
 	}
@@ -636,10 +732,14 @@ func (r expenseRepo) Create(ctx context.Context, in ExpenseInput) (Expense, erro
 }
 
 func (r expenseRepo) Replace(ctx context.Context, id int64, in ExpenseInput) (Expense, error) {
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Expense{}, err
+	}
 	res, err := r.db.ExecContext(ctx,
 		`UPDATE fintrack_expenses SET category_id = $2, account_id = $3, amount_minor = $4, spent_on = $5::date, note = $6
-		 WHERE id = $1`,
-		id, in.CategoryID, in.AccountID, in.AmountMinor, in.SpentOn, in.Note)
+		 WHERE id = $1 AND user_id = $7`,
+		id, in.CategoryID, in.AccountID, in.AmountMinor, in.SpentOn, in.Note, uid)
 	if err != nil {
 		return Expense{}, mapError(err)
 	}
@@ -683,26 +783,38 @@ func scanHolding(r rowScanner) (Holding, error) {
 }
 
 func (r holdingRepo) get(ctx context.Context, id int64) (Holding, error) {
-	h, err := scanHolding(r.db.QueryRowContext(ctx, holdingSelect+` WHERE h.id = $1`, id))
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Holding{}, err
+	}
+	h, err := scanHolding(r.db.QueryRowContext(ctx, holdingSelect+` WHERE h.id = $1 AND h.user_id = $2`, id, uid))
 	return h, mapError(err)
 }
 
 func (r holdingRepo) List(ctx context.Context, f ListFilter) ([]Holding, int, error) {
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
 	var total int
-	if err := r.db.QueryRowContext(ctx, `SELECT count(*) FROM fintrack_holdings WHERE ($1 = '' OR type = $1)`, f.Type).Scan(&total); err != nil {
+	if err := r.db.QueryRowContext(ctx, `SELECT count(*) FROM fintrack_holdings WHERE ($1 = '' OR type = $1) AND user_id = $2`, f.Type, uid).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	items, err := collect(ctx, r.db, scanHolding,
-		holdingSelect+` WHERE ($1 = '' OR h.type = $1) ORDER BY lower(h.name), h.id LIMIT $2 OFFSET $3`, f.Type, f.Limit, f.Offset)
+		holdingSelect+` WHERE ($1 = '' OR h.type = $1) AND h.user_id = $4 ORDER BY lower(h.name), h.id LIMIT $2 OFFSET $3`, f.Type, f.Limit, f.Offset, uid)
 	return items, total, err
 }
 
 func (r holdingRepo) Create(ctx context.Context, in HoldingInput) (Holding, error) {
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Holding{}, err
+	}
 	var id int64
-	err := r.db.QueryRowContext(ctx,
-		`INSERT INTO fintrack_holdings (name, type, current_value_minor, value_updated_on, interest_rate_bp, maturity_date, note)
-		 VALUES ($1, $2, $3::bigint, CASE WHEN $3::bigint IS NOT NULL THEN CURRENT_DATE END, $4, $5::date, $6) RETURNING id`,
-		in.Name, in.Type, in.CurrentValueMinor, in.InterestRateBP, in.MaturityDate, in.Note).Scan(&id)
+	err = r.db.QueryRowContext(ctx,
+		`INSERT INTO fintrack_holdings (name, type, current_value_minor, value_updated_on, interest_rate_bp, maturity_date, note, user_id)
+		 VALUES ($1, $2, $3::bigint, CASE WHEN $3::bigint IS NOT NULL THEN CURRENT_DATE END, $4, $5::date, $6, $7) RETURNING id`,
+		in.Name, in.Type, in.CurrentValueMinor, in.InterestRateBP, in.MaturityDate, in.Note, uid).Scan(&id)
 	if err != nil {
 		return Holding{}, mapError(err)
 	}
@@ -710,14 +822,18 @@ func (r holdingRepo) Create(ctx context.Context, in HoldingInput) (Holding, erro
 }
 
 func (r holdingRepo) Replace(ctx context.Context, id int64, in HoldingInput) (Holding, error) {
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Holding{}, err
+	}
 	res, err := r.db.ExecContext(ctx,
 		`UPDATE fintrack_holdings SET name = $2, type = $3,
 		        value_updated_on = CASE WHEN $4::bigint IS NULL THEN NULL
 		                                WHEN current_value_minor IS DISTINCT FROM $4::bigint THEN CURRENT_DATE
 		                                ELSE value_updated_on END,
 		        current_value_minor = $4::bigint, interest_rate_bp = $5, maturity_date = $6::date, note = $7
-		 WHERE id = $1`,
-		id, in.Name, in.Type, in.CurrentValueMinor, in.InterestRateBP, in.MaturityDate, in.Note)
+		 WHERE id = $1 AND user_id = $8`,
+		id, in.Name, in.Type, in.CurrentValueMinor, in.InterestRateBP, in.MaturityDate, in.Note, uid)
 	if err != nil {
 		return Holding{}, mapError(err)
 	}
@@ -755,7 +871,11 @@ func scanInvestment(r rowScanner) (Investment, error) {
 }
 
 func (r investmentRepo) get(ctx context.Context, id int64) (Investment, error) {
-	v, err := scanInvestment(r.db.QueryRowContext(ctx, investmentSelect+` `+investmentFrom+` WHERE t.id = $1`, id))
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Investment{}, err
+	}
+	v, err := scanInvestment(r.db.QueryRowContext(ctx, investmentSelect+` `+investmentFrom+` WHERE t.id = $1 AND t.user_id = $2`, id, uid))
 	return v, mapError(err)
 }
 
@@ -764,15 +884,19 @@ func (r investmentRepo) List(ctx context.Context, f ListFilter) ([]Investment, i
 		`($1::date IS NULL OR t.txn_on >= $1::date) AND ($2::date IS NULL OR t.txn_on <= $2::date)
 		 AND ($3::bigint IS NULL OR t.holding_id = $3::bigint) AND ($4 = '' OR t.kind = $4)
 		 AND ($5::bigint IS NULL OR t.account_id = $5::bigint)`,
-		`t.txn_on DESC, t.id DESC`, f, f.HoldingID, f.Kind, f.AccountID)
+		`t.txn_on DESC, t.id DESC`, `t.user_id`, f, f.HoldingID, f.Kind, f.AccountID)
 }
 
 func (r investmentRepo) Create(ctx context.Context, in InvestmentInput) (Investment, error) {
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Investment{}, err
+	}
 	var id int64
-	err := r.db.QueryRowContext(ctx,
-		`INSERT INTO fintrack_investments (holding_id, kind, account_id, amount_minor, txn_on, note)
-		 VALUES ($1, $2, $3, $4, $5::date, $6) RETURNING id`,
-		in.HoldingID, in.Kind, in.AccountID, in.AmountMinor, in.TxnOn, in.Note).Scan(&id)
+	err = r.db.QueryRowContext(ctx,
+		`INSERT INTO fintrack_investments (holding_id, kind, account_id, amount_minor, txn_on, note, user_id)
+		 VALUES ($1, $2, $3, $4, $5::date, $6, $7) RETURNING id`,
+		in.HoldingID, in.Kind, in.AccountID, in.AmountMinor, in.TxnOn, in.Note, uid).Scan(&id)
 	if err != nil {
 		return Investment{}, mapError(err)
 	}
@@ -780,10 +904,14 @@ func (r investmentRepo) Create(ctx context.Context, in InvestmentInput) (Investm
 }
 
 func (r investmentRepo) Replace(ctx context.Context, id int64, in InvestmentInput) (Investment, error) {
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Investment{}, err
+	}
 	res, err := r.db.ExecContext(ctx,
 		`UPDATE fintrack_investments SET holding_id = $2, kind = $3, account_id = $4, amount_minor = $5, txn_on = $6::date, note = $7
-		 WHERE id = $1`,
-		id, in.HoldingID, in.Kind, in.AccountID, in.AmountMinor, in.TxnOn, in.Note)
+		 WHERE id = $1 AND user_id = $8`,
+		id, in.HoldingID, in.Kind, in.AccountID, in.AmountMinor, in.TxnOn, in.Note, uid)
 	if err != nil {
 		return Investment{}, mapError(err)
 	}
@@ -817,7 +945,11 @@ func scanSaving(r rowScanner) (Saving, error) {
 }
 
 func (r savingRepo) get(ctx context.Context, id int64) (Saving, error) {
-	s, err := scanSaving(r.db.QueryRowContext(ctx, savingSelect+` `+savingFrom+` WHERE s.id = $1`, id))
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Saving{}, err
+	}
+	s, err := scanSaving(r.db.QueryRowContext(ctx, savingSelect+` `+savingFrom+` WHERE s.id = $1 AND s.user_id = $2`, id, uid))
 	return s, mapError(err)
 }
 
@@ -825,7 +957,7 @@ func (r savingRepo) List(ctx context.Context, f ListFilter) ([]Saving, int, erro
 	return listPage(ctx, r.db, scanSaving, savingSelect, savingFrom,
 		`($1::date IS NULL OR s.saved_on >= $1::date) AND ($2::date IS NULL OR s.saved_on <= $2::date)
 		 AND ($3::bigint IS NULL OR s.account_id = $3::bigint OR s.from_account_id = $3::bigint)`,
-		`s.saved_on DESC, s.id DESC`, f, f.AccountID)
+		`s.saved_on DESC, s.id DESC`, `s.user_id`, f, f.AccountID)
 }
 
 // checkSavingsAccount makes sure the account a saving goes into exists and is
@@ -834,8 +966,12 @@ func checkSavingsAccount(ctx context.Context, q querier, id *int64) error {
 	if id == nil {
 		return nil
 	}
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return err
+	}
 	var kind string
-	if err := q.QueryRowContext(ctx, `SELECT kind FROM fintrack_accounts WHERE id = $1`, *id).Scan(&kind); err != nil {
+	if err := q.QueryRowContext(ctx, `SELECT kind FROM fintrack_accounts WHERE id = $1 AND user_id = $2`, *id, uid).Scan(&kind); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrUnknownReference
 		}
@@ -851,11 +987,15 @@ func (r savingRepo) Create(ctx context.Context, in SavingInput) (Saving, error) 
 	if err := checkSavingsAccount(ctx, r.db, in.AccountID); err != nil {
 		return Saving{}, err
 	}
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Saving{}, err
+	}
 	var id int64
-	err := r.db.QueryRowContext(ctx,
-		`INSERT INTO fintrack_savings (account_id, from_account_id, amount_minor, saved_on, note)
-		 VALUES ($1, $2, $3, $4::date, $5) RETURNING id`,
-		in.AccountID, in.FromAccountID, in.AmountMinor, in.SavedOn, in.Note).Scan(&id)
+	err = r.db.QueryRowContext(ctx,
+		`INSERT INTO fintrack_savings (account_id, from_account_id, amount_minor, saved_on, note, user_id)
+		 VALUES ($1, $2, $3, $4::date, $5, $6) RETURNING id`,
+		in.AccountID, in.FromAccountID, in.AmountMinor, in.SavedOn, in.Note, uid).Scan(&id)
 	if err != nil {
 		return Saving{}, mapError(err)
 	}
@@ -866,10 +1006,14 @@ func (r savingRepo) Replace(ctx context.Context, id int64, in SavingInput) (Savi
 	if err := checkSavingsAccount(ctx, r.db, in.AccountID); err != nil {
 		return Saving{}, err
 	}
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Saving{}, err
+	}
 	res, err := r.db.ExecContext(ctx,
 		`UPDATE fintrack_savings SET account_id = $2, from_account_id = $3, amount_minor = $4, saved_on = $5::date, note = $6
-		 WHERE id = $1`,
-		id, in.AccountID, in.FromAccountID, in.AmountMinor, in.SavedOn, in.Note)
+		 WHERE id = $1 AND user_id = $7`,
+		id, in.AccountID, in.FromAccountID, in.AmountMinor, in.SavedOn, in.Note, uid)
 	if err != nil {
 		return Saving{}, mapError(err)
 	}
@@ -904,7 +1048,11 @@ func scanTransfer(r rowScanner) (Transfer, error) {
 }
 
 func (r transferRepo) get(ctx context.Context, id int64) (Transfer, error) {
-	t, err := scanTransfer(r.db.QueryRowContext(ctx, transferSelect+` `+transferFrom+` WHERE t.id = $1`, id))
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Transfer{}, err
+	}
+	t, err := scanTransfer(r.db.QueryRowContext(ctx, transferSelect+` `+transferFrom+` WHERE t.id = $1 AND t.user_id = $2`, id, uid))
 	return t, mapError(err)
 }
 
@@ -912,15 +1060,19 @@ func (r transferRepo) List(ctx context.Context, f ListFilter) ([]Transfer, int, 
 	return listPage(ctx, r.db, scanTransfer, transferSelect, transferFrom,
 		`($1::date IS NULL OR t.transferred_on >= $1::date) AND ($2::date IS NULL OR t.transferred_on <= $2::date)
 		 AND ($3::bigint IS NULL OR t.from_account_id = $3::bigint OR t.to_account_id = $3::bigint)`,
-		`t.transferred_on DESC, t.id DESC`, f, f.AccountID)
+		`t.transferred_on DESC, t.id DESC`, `t.user_id`, f, f.AccountID)
 }
 
 func (r transferRepo) Create(ctx context.Context, in TransferInput) (Transfer, error) {
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Transfer{}, err
+	}
 	var id int64
-	err := r.db.QueryRowContext(ctx,
-		`INSERT INTO fintrack_transfers (from_account_id, to_account_id, amount_minor, transferred_on, note)
-		 VALUES ($1, $2, $3, $4::date, $5) RETURNING id`,
-		in.FromAccountID, in.ToAccountID, in.AmountMinor, in.TransferredOn, in.Note).Scan(&id)
+	err = r.db.QueryRowContext(ctx,
+		`INSERT INTO fintrack_transfers (from_account_id, to_account_id, amount_minor, transferred_on, note, user_id)
+		 VALUES ($1, $2, $3, $4::date, $5, $6) RETURNING id`,
+		in.FromAccountID, in.ToAccountID, in.AmountMinor, in.TransferredOn, in.Note, uid).Scan(&id)
 	if err != nil {
 		return Transfer{}, mapError(err)
 	}
@@ -928,10 +1080,14 @@ func (r transferRepo) Create(ctx context.Context, in TransferInput) (Transfer, e
 }
 
 func (r transferRepo) Replace(ctx context.Context, id int64, in TransferInput) (Transfer, error) {
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Transfer{}, err
+	}
 	res, err := r.db.ExecContext(ctx,
 		`UPDATE fintrack_transfers SET from_account_id = $2, to_account_id = $3, amount_minor = $4, transferred_on = $5::date, note = $6
-		 WHERE id = $1`,
-		id, in.FromAccountID, in.ToAccountID, in.AmountMinor, in.TransferredOn, in.Note)
+		 WHERE id = $1 AND user_id = $7`,
+		id, in.FromAccountID, in.ToAccountID, in.AmountMinor, in.TransferredOn, in.Note, uid)
 	if err != nil {
 		return Transfer{}, mapError(err)
 	}
@@ -961,25 +1117,37 @@ func scanBudget(r rowScanner) (Budget, error) {
 }
 
 func (r budgetRepo) get(ctx context.Context, id int64) (Budget, error) {
-	b, err := scanBudget(r.db.QueryRowContext(ctx, budgetSelect+` WHERE b.id = $1`, id))
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Budget{}, err
+	}
+	b, err := scanBudget(r.db.QueryRowContext(ctx, budgetSelect+` WHERE b.id = $1 AND b.user_id = $2`, id, uid))
 	return b, mapError(err)
 }
 
 func (r budgetRepo) List(ctx context.Context, f ListFilter) ([]Budget, int, error) {
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
 	var total int
-	if err := r.db.QueryRowContext(ctx, `SELECT count(*) FROM fintrack_budgets WHERE ($1::bigint IS NULL OR category_id=$1)`, f.CategoryID).Scan(&total); err != nil {
+	if err := r.db.QueryRowContext(ctx, `SELECT count(*) FROM fintrack_budgets WHERE ($1::bigint IS NULL OR category_id=$1) AND user_id = $2`, f.CategoryID, uid).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	items, err := collect(ctx, r.db, scanBudget,
-		budgetSelect+` WHERE ($3::bigint IS NULL OR b.category_id=$3) ORDER BY lower(c.name), b.id LIMIT $1 OFFSET $2`, f.Limit, f.Offset, f.CategoryID)
+		budgetSelect+` WHERE ($3::bigint IS NULL OR b.category_id=$3) AND b.user_id = $4 ORDER BY lower(c.name), b.id LIMIT $1 OFFSET $2`, f.Limit, f.Offset, f.CategoryID, uid)
 	return items, total, err
 }
 
 func (r budgetRepo) Create(ctx context.Context, in BudgetInput) (Budget, error) {
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Budget{}, err
+	}
 	var id int64
-	err := r.db.QueryRowContext(ctx,
-		`INSERT INTO fintrack_budgets (category_id, amount_minor) VALUES ($1, $2) RETURNING id`,
-		in.CategoryID, in.AmountMinor).Scan(&id)
+	err = r.db.QueryRowContext(ctx,
+		`INSERT INTO fintrack_budgets (category_id, amount_minor, user_id) VALUES ($1, $2, $3) RETURNING id`,
+		in.CategoryID, in.AmountMinor, uid).Scan(&id)
 	if err != nil {
 		return Budget{}, mapError(err)
 	}
@@ -987,8 +1155,12 @@ func (r budgetRepo) Create(ctx context.Context, in BudgetInput) (Budget, error) 
 }
 
 func (r budgetRepo) Replace(ctx context.Context, id int64, in BudgetInput) (Budget, error) {
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Budget{}, err
+	}
 	res, err := r.db.ExecContext(ctx,
-		`UPDATE fintrack_budgets SET category_id = $2, amount_minor = $3 WHERE id = $1`, id, in.CategoryID, in.AmountMinor)
+		`UPDATE fintrack_budgets SET category_id = $2, amount_minor = $3 WHERE id = $1 AND user_id = $4`, id, in.CategoryID, in.AmountMinor, uid)
 	if err != nil {
 		return Budget{}, mapError(err)
 	}
@@ -1026,18 +1198,26 @@ func scanRecurring(r rowScanner) (Recurring, error) {
 }
 
 func (r recurringRepo) get(ctx context.Context, id int64) (Recurring, error) {
-	x, err := scanRecurring(r.db.QueryRowContext(ctx, recurringSelect+` `+recurringFrom+` WHERE r.id = $1`, id))
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Recurring{}, err
+	}
+	x, err := scanRecurring(r.db.QueryRowContext(ctx, recurringSelect+` `+recurringFrom+` WHERE r.id = $1 AND r.user_id = $2`, id, uid))
 	return x, mapError(err)
 }
 
 func (r recurringRepo) List(ctx context.Context, f ListFilter) ([]Recurring, int, error) {
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
 	var total int
-	if err := r.db.QueryRowContext(ctx, `SELECT count(*) FROM fintrack_recurring WHERE ($1 = '' OR kind = $1)`, f.Kind).Scan(&total); err != nil {
+	if err := r.db.QueryRowContext(ctx, `SELECT count(*) FROM fintrack_recurring WHERE ($1 = '' OR kind = $1) AND user_id = $2`, f.Kind, uid).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	items, err := collect(ctx, r.db, scanRecurring,
-		recurringSelect+` `+recurringFrom+` WHERE ($1 = '' OR r.kind = $1)
-		 ORDER BY r.active DESC, r.next_due_on, r.id LIMIT $2 OFFSET $3`, f.Kind, f.Limit, f.Offset)
+		recurringSelect+` `+recurringFrom+` WHERE ($1 = '' OR r.kind = $1) AND r.user_id = $4
+		 ORDER BY r.active DESC, r.next_due_on, r.id LIMIT $2 OFFSET $3`, f.Kind, f.Limit, f.Offset, uid)
 	return items, total, err
 }
 
@@ -1054,13 +1234,17 @@ func (r recurringRepo) Create(ctx context.Context, in RecurringInput) (Recurring
 	if err := checkRuleSource(ctx, r.db, in); err != nil {
 		return Recurring{}, err
 	}
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Recurring{}, err
+	}
 	var id int64
 	err = r.db.QueryRowContext(ctx,
 		`INSERT INTO fintrack_recurring (name, kind, amount_minor, frequency, next_due_on, anchor_day, active,
-		                                 account_id, category_id, source_id, holding_id)
-		 VALUES ($1, $2, $3, $4, $5::date, $6, $7, $8, $9, $10, $11) RETURNING id`,
+		                                 account_id, category_id, source_id, holding_id, user_id)
+		 VALUES ($1, $2, $3, $4, $5::date, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
 		in.Name, in.Kind, in.AmountMinor, in.Frequency, in.NextDueOn, day, in.Active,
-		in.AccountID, in.CategoryID, in.SourceID, in.HoldingID).Scan(&id)
+		in.AccountID, in.CategoryID, in.SourceID, in.HoldingID, uid).Scan(&id)
 	if err != nil {
 		return Recurring{}, mapError(err)
 	}
@@ -1075,12 +1259,16 @@ func (r recurringRepo) Replace(ctx context.Context, id int64, in RecurringInput)
 	if err := checkRuleSource(ctx, r.db, in); err != nil {
 		return Recurring{}, err
 	}
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Recurring{}, err
+	}
 	res, err := r.db.ExecContext(ctx,
 		`UPDATE fintrack_recurring SET name = $2, kind = $3, amount_minor = $4, frequency = $5, next_due_on = $6::date,
 		        anchor_day = CASE WHEN next_due_on = $6::date AND frequency = $5 THEN anchor_day ELSE $7 END, active = $8, account_id = $9, category_id = $10, source_id = $11, holding_id = $12
-		 WHERE id = $1`,
+		 WHERE id = $1 AND user_id = $13`,
 		id, in.Name, in.Kind, in.AmountMinor, in.Frequency, in.NextDueOn, day, in.Active,
-		in.AccountID, in.CategoryID, in.SourceID, in.HoldingID)
+		in.AccountID, in.CategoryID, in.SourceID, in.HoldingID, uid)
 	if err != nil {
 		return Recurring{}, mapError(err)
 	}
@@ -1099,8 +1287,12 @@ func checkRuleSource(ctx context.Context, q querier, in RecurringInput) error {
 	if in.Kind != "income" || in.SourceID == nil {
 		return nil
 	}
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return err
+	}
 	var one int
-	if err := q.QueryRowContext(ctx, `SELECT 1 FROM fintrack_income_sources WHERE id = $1`, *in.SourceID).Scan(&one); err != nil {
+	if err := q.QueryRowContext(ctx, `SELECT 1 FROM fintrack_income_sources WHERE id = $1 AND user_id = $2`, *in.SourceID, uid).Scan(&one); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrUnknownReference
 		}
@@ -1110,12 +1302,20 @@ func checkRuleSource(ctx context.Context, q querier, in RecurringInput) error {
 }
 
 func (r categoryRepo) Get(ctx context.Context, id int64) (Category, error) {
-	v, err := scanCategory(r.db.QueryRowContext(ctx, categorySelect+` FROM fintrack_categories WHERE id=$1`, id))
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Category{}, err
+	}
+	v, err := scanCategory(r.db.QueryRowContext(ctx, categorySelect+` FROM fintrack_categories WHERE id=$1 AND user_id=$2`, id, uid))
 	return v, mapError(err)
 }
 
 func (r sourceRepo) Get(ctx context.Context, id int64) (IncomeSource, error) {
-	v, err := scanSource(r.db.QueryRowContext(ctx, `SELECT `+sourceColumns+` FROM fintrack_income_sources WHERE id=$1`, id))
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return IncomeSource{}, err
+	}
+	v, err := scanSource(r.db.QueryRowContext(ctx, `SELECT `+sourceColumns+` FROM fintrack_income_sources WHERE id=$1 AND user_id=$2`, id, uid))
 	return v, mapError(err)
 }
 
@@ -1155,10 +1355,20 @@ func (r recurringRepo) Get(ctx context.Context, id int64) (Recurring, error) {
 	return r.get(ctx, id)
 }
 func (r budgetRepo) Set(ctx context.Context, in BudgetInput) (Budget, error) {
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Budget{}, err
+	}
 	var id int64
-	err := r.db.QueryRowContext(ctx,
-		`INSERT INTO fintrack_budgets (category_id, amount_minor) VALUES ($1, $2) ON CONFLICT (category_id) DO UPDATE SET amount_minor=EXCLUDED.amount_minor RETURNING id`,
-		in.CategoryID, in.AmountMinor).Scan(&id)
+	// The WHERE keeps an existing budget of someone else's category untouched.
+	err = r.db.QueryRowContext(ctx,
+		`INSERT INTO fintrack_budgets (category_id, amount_minor, user_id) VALUES ($1, $2, $3)
+		 ON CONFLICT (category_id) DO UPDATE SET amount_minor = EXCLUDED.amount_minor
+		 WHERE fintrack_budgets.user_id = EXCLUDED.user_id RETURNING id`,
+		in.CategoryID, in.AmountMinor, uid).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Budget{}, ErrUnknownReference
+	}
 	if err != nil {
 		return Budget{}, mapError(err)
 	}

@@ -6,6 +6,8 @@ import (
 	"io"
 	"log"
 	"net/http"
+
+	"github.com/DevNishantHub/SelfOps/Backend/internal/userctx"
 )
 
 // maxBodyBytes caps request bodies so a huge upload cannot exhaust memory.
@@ -39,6 +41,8 @@ func writeStoreError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, ErrUnknownCategory):
 		writeError(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, userctx.ErrNoUser):
+		writeError(w, http.StatusUnauthorized, "authentication required")
 	default:
 		log.Printf("habtrack: internal error: %v", err)
 		writeError(w, http.StatusInternalServerError, "internal server error")

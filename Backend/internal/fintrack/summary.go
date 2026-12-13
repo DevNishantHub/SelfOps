@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"time"
+
+	"github.com/DevNishantHub/SelfOps/Backend/internal/userctx"
 )
 
 // dateRange is the SQL condition "column is inside the optional from/to
@@ -15,6 +17,10 @@ func dateRange(col string) string {
 // Summary totals the period in one read-only transaction, so the numbers on
 // the dashboard all describe the same moment.
 func (s *PostgresStore) Summary(ctx context.Context, q SummaryQuery) (Summary, error) {
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return Summary{}, err
+	}
 	today, err := time.Parse(dateLayout, q.Today)
 	if err != nil {
 		today = time.Now()
@@ -36,27 +42,27 @@ func (s *PostgresStore) Summary(ctx context.Context, q SummaryQuery) (Summary, e
 		       COALESCE(sum(amount_minor) FILTER (WHERE kind = 'other'), 0)::bigint,
 		       COALESCE(sum(amount_minor) FILTER (WHERE kind = 'return'), 0)::bigint,
 		       COALESCE(sum(amount_minor) FILTER (WHERE kind = 'refund'), 0)::bigint
-		FROM fintrack_income WHERE `+dateRange("received_on"),
-		from, to).Scan(&out.IncomeEarnedMinor, &out.IncomeOtherMinor, &out.IncomeReturnMinor, &out.RefundMinor); err != nil {
+		FROM fintrack_income WHERE `+dateRange("received_on")+` AND user_id = $3`,
+		from, to, uid).Scan(&out.IncomeEarnedMinor, &out.IncomeOtherMinor, &out.IncomeReturnMinor, &out.RefundMinor); err != nil {
 		return out, err
 	}
 
 	// Money out: spending, buys and sells, savings.
 	if err := tx.QueryRowContext(ctx,
-		`SELECT COALESCE(sum(amount_minor), 0)::bigint FROM fintrack_expenses WHERE `+dateRange("spent_on"),
-		from, to).Scan(&out.ExpenseGrossMinor); err != nil {
+		`SELECT COALESCE(sum(amount_minor), 0)::bigint FROM fintrack_expenses WHERE `+dateRange("spent_on")+` AND user_id = $3`,
+		from, to, uid).Scan(&out.ExpenseGrossMinor); err != nil {
 		return out, err
 	}
 	if err := tx.QueryRowContext(ctx, `
 		SELECT COALESCE(sum(amount_minor) FILTER (WHERE kind = 'buy'), 0)::bigint,
 		       COALESCE(sum(amount_minor) FILTER (WHERE kind = 'sell'), 0)::bigint
-		FROM fintrack_investments WHERE `+dateRange("txn_on"),
-		from, to).Scan(&out.InvestmentBuyMinor, &out.InvestmentSellMinor); err != nil {
+		FROM fintrack_investments WHERE `+dateRange("txn_on")+` AND user_id = $3`,
+		from, to, uid).Scan(&out.InvestmentBuyMinor, &out.InvestmentSellMinor); err != nil {
 		return out, err
 	}
 	if err := tx.QueryRowContext(ctx,
-		`SELECT COALESCE(sum(amount_minor), 0)::bigint FROM fintrack_savings WHERE `+dateRange("saved_on"),
-		from, to).Scan(&out.SavingMinor); err != nil {
+		`SELECT COALESCE(sum(amount_minor), 0)::bigint FROM fintrack_savings WHERE `+dateRange("saved_on")+` AND user_id = $3`,
+		from, to, uid).Scan(&out.SavingMinor); err != nil {
 		return out, err
 	}
 	out.Finish()
@@ -66,13 +72,13 @@ func (s *PostgresStore) Summary(ctx context.Context, q SummaryQuery) (Summary, e
 	var firstExpense sql.NullString
 	var completed, current int64
 	if err := tx.QueryRowContext(ctx, `
-		SELECT (SELECT to_char(min(spent_on), 'YYYY-MM-DD') FROM fintrack_expenses),
+		SELECT (SELECT to_char(min(spent_on), 'YYYY-MM-DD') FROM fintrack_expenses WHERE user_id = $4),
 		       COALESCE(sum(amt) FILTER (WHERE d >= $1::date AND d < $2::date), 0)::bigint,
 		       COALESCE(sum(amt) FILTER (WHERE d >= $2::date AND d <= $3::date), 0)::bigint
-		FROM (SELECT spent_on AS d, amount_minor AS amt FROM fintrack_expenses
+		FROM (SELECT spent_on AS d, amount_minor AS amt FROM fintrack_expenses WHERE user_id = $4
 		      UNION ALL
-		      SELECT received_on, -amount_minor FROM fintrack_income WHERE kind = 'refund') x`,
-		AverageWindowStart(today).Format(dateLayout), thisMonth.Format(dateLayout), today.Format(dateLayout),
+		      SELECT received_on, -amount_minor FROM fintrack_income WHERE kind = 'refund' AND user_id = $4) x`,
+		AverageWindowStart(today).Format(dateLayout), thisMonth.Format(dateLayout), today.Format(dateLayout), uid,
 	).Scan(&firstExpense, &completed, &current); err != nil {
 		return out, err
 	}
@@ -92,18 +98,19 @@ func (s *PostgresStore) Summary(ctx context.Context, q SummaryQuery) (Summary, e
 		CROSS JOIN LATERAL (
 			SELECT COALESCE(sum(amount_minor) FILTER (WHERE kind = 'buy'), 0)  AS bought,
 			       COALESCE(sum(amount_minor) FILTER (WHERE kind = 'sell'), 0) AS sold
-			  FROM fintrack_investments WHERE holding_id = h.id) t`,
+			  FROM fintrack_investments WHERE holding_id = h.id) t
+		WHERE h.user_id = $1`, uid,
 	).Scan(&out.InvestmentValueMinor, &out.InvestmentCostMinor, new(int64), new(int64)); err != nil {
 		return out, err
 	}
 	var sold, bought int64
 	if err := tx.QueryRowContext(ctx, `
 		SELECT COALESCE(sum(amount_minor) FILTER (WHERE kind = 'sell'), 0)::bigint,
-		       COALESCE(sum(amount_minor) FILTER (WHERE kind = 'buy'), 0)::bigint FROM fintrack_investments`).Scan(&sold, &bought); err != nil {
+		       COALESCE(sum(amount_minor) FILTER (WHERE kind = 'buy'), 0)::bigint FROM fintrack_investments WHERE user_id = $1`, uid).Scan(&sold, &bought); err != nil {
 		return out, err
 	}
 	if err := tx.QueryRowContext(ctx,
-		`SELECT COALESCE(sum(amount_minor), 0)::bigint FROM fintrack_income WHERE kind = 'return'`).Scan(&out.InvestmentReturnsMinor); err != nil {
+		`SELECT COALESCE(sum(amount_minor), 0)::bigint FROM fintrack_income WHERE kind = 'return' AND user_id = $1`, uid).Scan(&out.InvestmentReturnsMinor); err != nil {
 		return out, err
 	}
 	out.InvestmentGainMinor = out.InvestmentValueMinor + sold + out.InvestmentReturnsMinor - bought
@@ -116,17 +123,17 @@ func (s *PostgresStore) Summary(ctx context.Context, q SummaryQuery) (Summary, e
 	}, `
 		SELECT c.id, COALESCE(c.name, 'Uncategorized'), c.color, x.total
 		FROM (SELECT category_id, sum(amt)::bigint AS total
-		        FROM (SELECT category_id, amount_minor AS amt FROM fintrack_expenses WHERE `+dateRange("spent_on")+`
+		        FROM (SELECT category_id, amount_minor AS amt FROM fintrack_expenses WHERE `+dateRange("spent_on")+` AND user_id = $3
 		              UNION ALL
-		              SELECT category_id, -amount_minor FROM fintrack_income WHERE kind = 'refund' AND `+dateRange("received_on")+`) y
+		              SELECT category_id, -amount_minor FROM fintrack_income WHERE kind = 'refund' AND `+dateRange("received_on")+` AND user_id = $3) y
 		       GROUP BY category_id HAVING sum(amt) > 0) x
 		LEFT JOIN fintrack_categories c ON c.id = x.category_id
-		ORDER BY x.total DESC, 2`, from, to); err != nil {
+		ORDER BY x.total DESC, 2`, from, to, uid); err != nil {
 		return out, err
 	}
 
 	// Accounts, with balances computed from their linked entries.
-	if out.Accounts, err = collect(ctx, tx, scanAccount, accountSelect+` ORDER BY lower(a.name), a.id`); err != nil {
+	if out.Accounts, err = collect(ctx, tx, scanAccount, accountSelect+` WHERE a.user_id = $1 ORDER BY lower(a.name), a.id`, uid); err != nil {
 		return out, err
 	}
 	out.FinishAccounts()
@@ -141,12 +148,13 @@ func (s *PostgresStore) Summary(ctx context.Context, q SummaryQuery) (Summary, e
 	}, `
 		SELECT b.category_id, c.name, c.color, b.amount_minor,
 		       COALESCE((SELECT sum(amount_minor) FROM fintrack_expenses e
-		                  WHERE e.category_id = b.category_id AND e.spent_on BETWEEN $1::date AND $2::date), 0)::bigint
+		                  WHERE e.category_id = b.category_id AND e.user_id = $3 AND e.spent_on BETWEEN $1::date AND $2::date), 0)::bigint
 		     - COALESCE((SELECT sum(amount_minor) FROM fintrack_income i
-		                  WHERE i.kind = 'refund' AND i.category_id = b.category_id
+		                  WHERE i.kind = 'refund' AND i.category_id = b.category_id AND i.user_id = $3
 		                    AND i.received_on BETWEEN $1::date AND $2::date), 0)::bigint
 		FROM fintrack_budgets b JOIN fintrack_categories c ON c.id = b.category_id
-		ORDER BY lower(c.name)`, thisMonth.Format(dateLayout), monthEnd.Format(dateLayout)); err != nil {
+		WHERE b.user_id = $3
+		ORDER BY lower(c.name)`, thisMonth.Format(dateLayout), monthEnd.Format(dateLayout), uid); err != nil {
 		return out, err
 	}
 
@@ -159,13 +167,13 @@ func (s *PostgresStore) Summary(ctx context.Context, q SummaryQuery) (Summary, e
 	}, `
 		SELECT to_char(m, 'YYYY-MM'),
 		       COALESCE((SELECT sum(amount_minor) FROM fintrack_income
-		                  WHERE kind IN ('earned', 'other', 'return') AND received_on >= m AND received_on < m + interval '1 month'), 0)::bigint,
+		                  WHERE kind IN ('earned', 'other', 'return') AND user_id = $2 AND received_on >= m AND received_on < m + interval '1 month'), 0)::bigint,
 		       COALESCE((SELECT sum(amount_minor) FROM fintrack_expenses
-		                  WHERE spent_on >= m AND spent_on < m + interval '1 month'), 0)::bigint
+		                  WHERE user_id = $2 AND spent_on >= m AND spent_on < m + interval '1 month'), 0)::bigint
 		     - COALESCE((SELECT sum(amount_minor) FROM fintrack_income
-		                  WHERE kind = 'refund' AND received_on >= m AND received_on < m + interval '1 month'), 0)::bigint
+		                  WHERE kind = 'refund' AND user_id = $2 AND received_on >= m AND received_on < m + interval '1 month'), 0)::bigint
 		FROM (SELECT ($1::date - make_interval(months => n))::date AS m FROM generate_series(0, 5) n) months
-		ORDER BY m`, thisMonth.Format(dateLayout)); err != nil {
+		ORDER BY m`, thisMonth.Format(dateLayout), uid); err != nil {
 		return out, err
 	}
 	return out, nil
@@ -177,6 +185,10 @@ func (s *PostgresStore) Summary(ctx context.Context, q SummaryQuery) (Summary, e
 // transaction, and a rule is locked while it is processed, so two browser tabs
 // running it at once never create an entry twice.
 func (s *PostgresStore) RunRecurring(ctx context.Context, today string) (int, error) {
+	uid, err := userctx.ID(ctx)
+	if err != nil {
+		return 0, err
+	}
 	end, err := time.Parse(dateLayout, today)
 	if err != nil {
 		return 0, invalid("today must be a date like 2026-03-27")
@@ -197,7 +209,7 @@ func (s *PostgresStore) RunRecurring(ctx context.Context, today string) (int, er
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id, name, kind, amount_minor, frequency, to_char(next_due_on, 'YYYY-MM-DD'), anchor_day,
 		       account_id, category_id, source_id, holding_id
-		FROM fintrack_recurring WHERE active AND next_due_on <= $1::date ORDER BY id FOR UPDATE`, today)
+		FROM fintrack_recurring WHERE active AND next_due_on <= $1::date AND user_id = $2 ORDER BY id FOR UPDATE`, today, uid)
 	if err != nil {
 		return 0, err
 	}
@@ -226,15 +238,15 @@ func (s *PostgresStore) RunRecurring(ctx context.Context, today string) (int, er
 			day := due.Format(dateLayout)
 			switch r.kind {
 			case "expense":
-				_, err = tx.ExecContext(ctx, `INSERT INTO fintrack_expenses (category_id, account_id, amount_minor, spent_on, note)
-					VALUES ($1, $2, $3, $4::date, $5)`, r.cat, r.account, r.amount, day, r.name)
+				_, err = tx.ExecContext(ctx, `INSERT INTO fintrack_expenses (category_id, account_id, amount_minor, spent_on, note, user_id)
+					VALUES ($1, $2, $3, $4::date, $5, $6)`, r.cat, r.account, r.amount, day, r.name, uid)
 			case "income":
-				_, err = tx.ExecContext(ctx, `INSERT INTO fintrack_income (kind, source_id, account_id, amount_minor, received_on, note)
-					SELECT s.kind, s.id, $2, $3, $4::date, $5 FROM fintrack_income_sources s WHERE s.id = $1`,
-					r.src, r.account, r.amount, day, r.name)
+				_, err = tx.ExecContext(ctx, `INSERT INTO fintrack_income (kind, source_id, account_id, amount_minor, received_on, note, user_id)
+					SELECT s.kind, s.id, $2, $3, $4::date, $5, $6 FROM fintrack_income_sources s WHERE s.id = $1 AND s.user_id = $6`,
+					r.src, r.account, r.amount, day, r.name, uid)
 			default: // investment: a buy, such as a monthly SIP
-				_, err = tx.ExecContext(ctx, `INSERT INTO fintrack_investments (holding_id, kind, account_id, amount_minor, txn_on, note)
-					VALUES ($1, 'buy', $2, $3, $4::date, $5)`, r.hd, r.account, r.amount, day, r.name)
+				_, err = tx.ExecContext(ctx, `INSERT INTO fintrack_investments (holding_id, kind, account_id, amount_minor, txn_on, note, user_id)
+					VALUES ($1, 'buy', $2, $3, $4::date, $5, $6)`, r.hd, r.account, r.amount, day, r.name, uid)
 			}
 			if err != nil {
 				return 0, mapError(err)
@@ -242,8 +254,8 @@ func (s *PostgresStore) RunRecurring(ctx context.Context, today string) (int, er
 			made++
 			due = NextDue(due, r.frequency, r.anchor)
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE fintrack_recurring SET next_due_on = $2::date WHERE id = $1`,
-			r.id, due.Format(dateLayout)); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE fintrack_recurring SET next_due_on = $2::date WHERE id = $1 AND user_id = $3`,
+			r.id, due.Format(dateLayout), uid); err != nil {
 			return 0, err
 		}
 	}

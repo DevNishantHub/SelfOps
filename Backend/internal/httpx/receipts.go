@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"sync/atomic"
 	"time"
+
+	"github.com/DevNishantHub/SelfOps/Backend/internal/userctx"
 )
 
 const (
@@ -157,6 +159,11 @@ func onceWith(store receiptStore, next http.Handler, releaseServerErrors bool) h
 			}
 			fail(http.StatusBadRequest, "Invalid request body.")
 			return
+		}
+		// Keys belong to the signed-in user: someone else sending the same key
+		// neither collides with it nor gets its saved response.
+		if uid, err := userctx.ID(r.Context()); err == nil {
+			key = userctx.KeyPrefix(uid) + key
 		}
 		digest := sha256.Sum256(append([]byte(r.Method+" "+r.URL.RequestURI()+"\n"), data...))
 		ctx := r.Context()

@@ -1,7 +1,10 @@
-// Package auth implements single-owner sign-in. A Google ID token is exchanged
-// for a short-lived SelfOps access token (HS256 JWT). The token can be renewed
+// Package auth implements Google sign-in for an allow-list of people. A Google
+// ID token is exchanged for a short-lived SelfOps access token (HS256 JWT) only
+// when the admin has given that Gmail address access. The token can be renewed
 // with Refresh until the session reaches MaxSession, and Logout revokes the
-// whole session (every token issued for it).
+// whole session (every token issued for it). Protect also re-checks, on every
+// request, that the person still has access, and puts their ID in the request
+// context so each data store only touches their own records.
 package auth
 
 import (
@@ -20,6 +23,9 @@ import (
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/golang-jwt/jwt/v5"
+
+	"github.com/DevNishantHub/SelfOps/Backend/internal/userctx"
+	"github.com/DevNishantHub/SelfOps/Backend/internal/users"
 )
 
 const (
@@ -27,7 +33,7 @@ const (
 	// POST /auth/refresh before it runs out.
 	AccessTTL = 15 * time.Minute
 	// MaxSession is the longest a sign-in can be kept alive by refreshing.
-	// After that the owner has to sign in with Google again.
+	// After that the person has to sign in with Google again.
 	MaxSession = 12 * time.Hour
 
 	tokenIssuer   = "selfops"
@@ -40,22 +46,31 @@ const (
 	maxTokenLen       = 4096     // longest Authorization token we will parse
 )
 
-// Service signs the owner in and protects routes.
+// Directory is where the allow-list of people lives.
+type Directory interface {
+	// Authorize admits the Google account (sub) that proved ownership of email,
+	// or returns users.ErrNotAllowed, users.ErrDisabled or users.ErrIdentity.
+	Authorize(ctx context.Context, email, sub, name string) (users.User, error)
+	// Get returns a user by ID, or users.ErrNotFound.
+	Get(ctx context.Context, id int64) (users.User, error)
+}
+
+// Service signs people in and protects routes.
 type Service struct {
 	verifier *oidc.IDTokenVerifier
-	owner    string // lower-case email address allowed to sign in
+	dir      Directory
 	key      []byte // 32-byte HMAC key
 	now      func() time.Time
 	revoked  *denylist
 }
 
 // New returns nil when the configuration is incomplete, which keeps every
-// protected route closed. owner is the exact email address of the single user,
+// protected route closed. admin is the address in AUTH_ALLOWED_EMAIL (checked
+// here so a typo disables sign-in instead of locking everyone out silently),
 // secret is 32 random bytes in standard Base64.
-func New(clientID, owner, secret string) *Service {
+func New(clientID, admin, secret string, dir Directory) *Service {
 	key, err := base64.StdEncoding.DecodeString(secret)
-	owner = strings.ToLower(strings.TrimSpace(owner))
-	if strings.TrimSpace(clientID) == "" || !validEmail(owner) || err != nil || len(key) != 32 {
+	if strings.TrimSpace(clientID) == "" || !ValidEmail(NormalizeEmail(admin)) || dir == nil || err != nil || len(key) != 32 {
 		return nil
 	}
 	ctx := oidc.ClientContext(context.Background(), &http.Client{Timeout: 8 * time.Second})
@@ -64,17 +79,20 @@ func New(clientID, owner, secret string) *Service {
 		ClientID:             clientID,
 		SupportedSigningAlgs: []string{"RS256"},
 	})
-	return newService(verifier, owner, key)
+	return newService(verifier, dir, key)
 }
 
-func newService(verifier *oidc.IDTokenVerifier, owner string, key []byte) *Service {
-	return &Service{verifier: verifier, owner: owner, key: key, now: time.Now, revoked: newDenylist()}
+func newService(verifier *oidc.IDTokenVerifier, dir Directory, key []byte) *Service {
+	return &Service{verifier: verifier, dir: dir, key: key, now: time.Now, revoked: newDenylist()}
 }
 
-// validEmail is a deliberately simple check: one @, something on both sides,
+// NormalizeEmail lower-cases and trims an address.
+func NormalizeEmail(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
+
+// ValidEmail is a deliberately simple check: one @, something on both sides,
 // a dot in the domain, and no spaces or list separators. Google verifies the
 // real address at sign-in.
-func validEmail(s string) bool {
+func ValidEmail(s string) bool {
 	local, domain, ok := strings.Cut(s, "@")
 	return ok && local != "" && strings.Contains(domain, ".") &&
 		!strings.Contains(domain, "@") && !strings.ContainsAny(s, " ,;<>")
@@ -82,6 +100,7 @@ func validEmail(s string) bool {
 
 // claims is the payload of a SelfOps access token.
 type claims struct {
+	UserID       int64            `json:"uid"`
 	Email        string           `json:"email"`
 	SessionStart *jwt.NumericDate `json:"sst"` // when the Google sign-in happened
 	SessionID    string           `json:"sid"` // same for every token of one sign-in
@@ -99,7 +118,7 @@ var errSessionOver = errors.New("session has reached its maximum length")
 
 // issue signs a token for a session that began at start. Its lifetime is
 // AccessTTL, shortened so it never outlives the session.
-func (s *Service) issue(subject, sessionID string, start time.Time) (tokenResponse, error) {
+func (s *Service) issue(u users.User, subject, sessionID string, start time.Time) (tokenResponse, error) {
 	now := s.now()
 	exp := now.Add(AccessTTL)
 	if end := start.Add(MaxSession); exp.After(end) {
@@ -113,7 +132,8 @@ func (s *Service) issue(subject, sessionID string, start time.Time) (tokenRespon
 		return tokenResponse{}, err
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims{
-		Email:        s.owner,
+		UserID:       u.ID,
+		Email:        u.Email,
 		SessionStart: jwt.NewNumericDate(start),
 		SessionID:    sessionID,
 		RegisteredClaims: jwt.RegisteredClaims{
@@ -147,8 +167,9 @@ func writeToken(w http.ResponseWriter, t tokenResponse) {
 	}
 }
 
-// Login handles POST /auth/google: it checks a Google ID token and, for the
-// owner's verified account, returns an access token.
+// Login handles POST /auth/google: it checks a Google ID token and, for a
+// verified Google account that the admin has given access, returns an access
+// token.
 func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if s == nil {
@@ -172,16 +193,28 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 	var profile struct {
 		Email    string `json:"email"`
 		Verified bool   `json:"email_verified"`
+		Name     string `json:"name"`
 	}
-	if id.Claims(&profile) != nil || !profile.Verified || !strings.EqualFold(profile.Email, s.owner) {
-		log.Printf("auth: rejected sign-in: account is not the owner req=%s", w.Header().Get("X-Request-ID"))
+	if id.Claims(&profile) != nil || !profile.Verified || !ValidEmail(NormalizeEmail(profile.Email)) {
+		log.Printf("auth: rejected sign-in: unverified Google email req=%s", w.Header().Get("X-Request-ID"))
 		http.Error(w, "account denied", http.StatusForbidden)
+		return
+	}
+	user, err := s.dir.Authorize(r.Context(), NormalizeEmail(profile.Email), id.Subject, profile.Name)
+	switch {
+	case errors.Is(err, users.ErrNotAllowed), errors.Is(err, users.ErrDisabled), errors.Is(err, users.ErrIdentity):
+		log.Printf("auth: rejected sign-in: %v req=%s", err, w.Header().Get("X-Request-ID"))
+		http.Error(w, "account denied", http.StatusForbidden)
+		return
+	case err != nil:
+		log.Printf("auth: could not check access: %v", err)
+		http.Error(w, "authentication unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	sessionID, err := randomID()
 	var resp tokenResponse
 	if err == nil {
-		resp, err = s.issue(id.Subject, sessionID, s.now())
+		resp, err = s.issue(user, id.Subject, sessionID, s.now())
 	}
 	if err != nil {
 		log.Printf("auth: could not issue token: %v", err)
@@ -207,7 +240,7 @@ func (s *Service) authenticate(r *http.Request) (*claims, bool) {
 		jwt.WithTimeFunc(s.now),
 	)
 	now := s.now()
-	if err != nil || c.Subject == "" || c.ID == "" || c.SessionID == "" || c.Email != s.owner ||
+	if err != nil || c.Subject == "" || c.ID == "" || c.SessionID == "" || c.UserID <= 0 ||
 		c.SessionStart == nil || !c.SessionStart.Add(MaxSession).After(now) ||
 		s.revoked.has(c.SessionID, now) {
 		return nil, false
@@ -228,12 +261,37 @@ func (s *Service) Protect(next http.Handler) http.Handler {
 			http.Error(w, "authentication unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		if _, ok := s.authenticate(r); !ok {
+		c, ok := s.authenticate(r)
+		if !ok {
 			unauthorized(w)
 			return
 		}
-		next.ServeHTTP(w, r)
+		u, ok := s.currentUser(w, r, c)
+		if !ok {
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(userctx.With(r.Context(), u.ID)))
 	})
+}
+
+// currentUser confirms the token's owner still has access. A person the admin
+// disabled or removed is locked out on their very next request, even while
+// their token is still valid. It writes the response itself when it fails.
+func (s *Service) currentUser(w http.ResponseWriter, r *http.Request, c *claims) (users.User, bool) {
+	u, err := s.dir.Get(r.Context(), c.UserID)
+	switch {
+	case errors.Is(err, users.ErrNotFound):
+		unauthorized(w)
+		return users.User{}, false
+	case err != nil:
+		log.Printf("auth: could not load user: %v", err)
+		http.Error(w, "authentication unavailable", http.StatusServiceUnavailable)
+		return users.User{}, false
+	case !u.Active:
+		unauthorized(w)
+		return users.User{}, false
+	}
+	return u, true
 }
 
 // Refresh handles POST /auth/refresh: it swaps a still-valid access token for a
@@ -251,7 +309,11 @@ func (s *Service) Refresh(w http.ResponseWriter, r *http.Request) {
 		unauthorized(w)
 		return
 	}
-	resp, err := s.issue(c.Subject, c.SessionID, c.SessionStart.Time)
+	u, ok := s.currentUser(w, r, c)
+	if !ok {
+		return
+	}
+	resp, err := s.issue(u, c.Subject, c.SessionID, c.SessionStart.Time)
 	if err != nil {
 		unauthorized(w) // session is over: sign in with Google again
 		return
